@@ -130,3 +130,31 @@ describe('role and scope enforcement', () => {
     await api(ctx.app, admin, 'PATCH', `/api/admin/users/${ctx.fx.users.crLab.id}`, { roles: ['student', 'cr'] });
   });
 });
+
+describe('demo sign-in', () => {
+  it('does not exist unless DEMO_LOGIN is on, and is refused in production', async () => {
+    expect((await raw(ctx.app, null, 'POST', '/api/auth/demo-login', { email: ctx.fx.users.admin.email })).statusCode).toBe(404);
+    expect((await raw(ctx.app, null, 'GET', '/api/auth/demo-accounts')).statusCode).toBe(404);
+    const { loadConfig } = await import('../src/config.js');
+    expect(() => loadConfig({ NODE_ENV: 'production', DATABASE_URL: 'postgres://x', DEMO_LOGIN: 'true' } as any)).toThrow(/DEMO_LOGIN/);
+  });
+
+  it('signs in as any active account without a password when enabled, and audits it', async () => {
+    const { buildApp } = await import('../src/app.js');
+    const { loadConfig } = await import('../src/config.js');
+    const demo = await buildApp({ config: loadConfig({ NODE_ENV: 'test', DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://localhost:5432/classflow_test', DEMO_LOGIN: 'true', JOBS_ENABLED: 'false' } as any), pool: ctx.pool, storage: ctx.storage });
+    try {
+      const list = await demo.inject({ method: 'GET', url: '/api/auth/demo-accounts' });
+      expect(list.json().accounts.some((a: any) => a.email === ctx.fx.users.teacherA.email)).toBe(true);
+      const res = await demo.inject({ method: 'POST', url: '/api/auth/demo-login', payload: { email: ctx.fx.users.teacherA.email } });
+      expect(res.statusCode).toBe(200);
+      const cookie = String(res.headers['set-cookie']).split(';')[0];
+      const me = await demo.inject({ method: 'GET', url: '/api/auth/me', headers: { cookie } });
+      expect(me.json().user.email).toBe(ctx.fx.users.teacherA.email);
+      const audited = await ctx.pool.query(`SELECT 1 FROM audit_events WHERE action = 'auth.demo_login' AND actor_id = $1`, [ctx.fx.users.teacherA.id]);
+      expect(audited.rowCount).toBe(1);
+    } finally {
+      await demo.close();
+    }
+  });
+});

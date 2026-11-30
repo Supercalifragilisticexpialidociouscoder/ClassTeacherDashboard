@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { dummyPasswordHash, hashPassword, passwordProblem, verifyPassword } from '../auth/password.js';
 import { SESSION_COOKIE, createSession, revokeAllSessions, revokeSession } from '../auth/session.js';
 import { loadGrants } from '../authz/grants.js';
-import { one, tx } from '../db/pool.js';
+import { many, one, tx } from '../db/pool.js';
 import { actorOf, parse, requireAuth } from '../http.js';
 import { AppError, badRequest } from '../lib/errors.js';
 import { audit } from '../services/audit.js';
@@ -61,6 +61,33 @@ export async function authRoutes(app: FastifyInstance) {
     reply.setCookie(SESSION_COOKIE, session.token, { ...cookieOptions, expires: session.expiresAt });
     return { ok: true };
   });
+
+  // ---------------------------------------------------------------- demo sign-in (DEMO_LOGIN only)
+  if (config.DEMO_LOGIN) {
+    app.get('/auth/demo-accounts', async () => ({
+      accounts: await many(pool, `
+        SELECT u.email, u.full_name, array_agg(r.role::text ORDER BY r.role) AS roles,
+               (SELECT e.roll_number FROM enrollments e WHERE e.student_id = u.id AND e.status = 'active' LIMIT 1) AS roll_number
+          FROM users u JOIN user_roles r ON r.user_id = u.id
+         WHERE u.is_active GROUP BY u.id ORDER BY min(r.role) DESC, u.email LIMIT 1000`),
+    }));
+
+    app.post('/auth/demo-login', async (req, reply) => {
+      const { email } = parse(z.object({ email: z.string().trim().toLowerCase().email().max(254) }), req.body);
+      const user = await one(pool, 'SELECT id FROM users WHERE email = $1 AND is_active', [email]);
+      if (!user) throw new AppError(404, 'not_found', 'No active account with that email');
+      const session = await tx(pool, async (c) => {
+        await c.query('UPDATE users SET last_login_at = now() WHERE id = $1', [user.id]);
+        const s = await createSession(c, user.id, config.SESSION_TTL_HOURS, req.ip, req.headers['user-agent'] ?? null);
+        await audit(c, { userId: user.id, role: 'user', requestId: req.id, ip: req.ip }, {
+          action: 'auth.demo_login', entityType: 'session', entityId: s.sessionId, summary: 'Signed in with demo sign-in (DEMO_LOGIN enabled)',
+        });
+        return s;
+      });
+      reply.setCookie(SESSION_COOKIE, session.token, { ...cookieOptions, expires: session.expiresAt });
+      return { ok: true };
+    });
+  }
 
   app.post('/auth/logout', async (req, reply) => {
     if (req.auth) {

@@ -31,6 +31,8 @@ npm run dev
 
 Open http://localhost:5173. The API runs on port 4000; Vite proxies `/api` to it.
 
+**Demo sign-in.** Set `DEMO_LOGIN=true` in `.env` (it is off in `.env.example`) and the sign-in page shows every account, grouped as staff, class representatives and students: one tap signs you in, no password. It is for local demos only — the server refuses to start with `DEMO_LOGIN=true` and `NODE_ENV=production`, the endpoints don't exist when it's off, and every demo sign-in is written to the audit log.
+
 `npm run seed -- --reset` wipes the development database and loads demo data through the real API: 2 classes, 154 students, 5 teachers, 3 CRs and 8 tasks in different states. Every demo account uses the password `ClassFlow@2026`. The seed refuses to run with `NODE_ENV=production`.
 
 | Account | Role |
@@ -58,6 +60,6 @@ Open http://localhost:5173. The API runs on port 4000; Vite proxies `/api` to it
 
 ## Verification status
 
-* 56 automated tests pass, covering the 20 required scenarios and regressions found during browser testing: access control and IDOR, allocation coverage and balancing, concurrent topic selection, draft/published isolation, group submissions, file-signature validation, storage outages, deadline boundaries and extensions, physical collection rights, grading stages, finalized-mark protection, audit immutability, notification deduplication, and report accuracy.
-* Every role's screens were exercised in a browser against the seeded API, in dark and light themes and at phone width, and the production build was checked under the API's Content-Security-Policy.
+* 58 automated tests pass, covering the 20 required scenarios and regressions found during browser testing: access control and IDOR, allocation coverage and balancing, concurrent topic selection, draft/published isolation, group submissions, file-signature validation, storage outages, deadline boundaries and extensions, physical collection rights, grading stages, finalized-mark protection, audit immutability, notification deduplication, and report accuracy.
+* Every role's screens were exercised in a browser against the seeded API, in light and dark themes, at laptop width and at 375px phone width (an automated sweep loads every page for every demo role and flags errors, pages stuck loading, and sideways scrolling). The production build was checked under the API's Content-Security-Policy.
 * Not verified: the S3 storage driver against a real bucket, and email/push notifications (not implemented; in-app notifications are polled every minute).

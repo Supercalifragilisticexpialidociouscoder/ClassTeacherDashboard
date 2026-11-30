@@ -99,6 +99,15 @@ export async function taskRoutes(app: FastifyInstance) {
              (SELECT count(*) FROM marks m WHERE m.task_id = t.id AND m.status = 'reviewed')::int AS marks_reviewed,
              (SELECT count(*) FROM marks m WHERE m.task_id = t.id AND m.status = 'finalized')::int AS marks_finalized,
              EXISTS (SELECT 1 FROM allocation_versions av WHERE av.task_id = t.id) AS allocation_published,
+             (SELECT count(*) FROM enrollments e
+                LEFT JOIN group_members gm ON gm.task_id = t.id AND gm.enrollment_id = e.id AND gm.left_at IS NULL
+                LEFT JOIN submissions sb ON sb.group_id = gm.group_id
+                LEFT JOIN collection_entries ce ON ce.task_id = t.id AND ce.enrollment_id = e.id
+                LEFT JOIN marks m ON m.task_id = t.id AND m.enrollment_id = e.id AND m.raw_score IS NOT NULL
+               WHERE e.class_id = cs.class_id AND e.status = 'active' AND m.id IS NULL
+                 AND CASE t.type WHEN 'ppt' THEN sb.status IN ('submitted', 'submitted_late', 'returned')
+                                 WHEN 'record' THEN ce.status = 'verified'
+                                 ELSE ce.status IN ('collected', 'verified') END)::int AS to_grade,
              (SELECT tf.file_id FROM task_files tf WHERE tf.task_id = t.id AND tf.is_current AND tf.kind IN ('question_paper', 'instructions')
                ORDER BY tf.kind LIMIT 1) AS paper_file_id
         FROM tasks t
@@ -125,7 +134,7 @@ export async function taskRoutes(app: FastifyInstance) {
         if (!r.perms.viewRoster) {
           for (const k of ['groups_submitted', 'collected', 'verified', 'corrections', 'marks_draft', 'marks_reviewed', 'marks_finalized']) delete (base as any)[k];
         }
-        if (!r.perms.viewMarks) for (const k of ['marks_draft', 'marks_reviewed', 'marks_finalized']) delete (base as any)[k];
+        if (!r.perms.viewMarks) for (const k of ['marks_draft', 'marks_reviewed', 'marks_finalized', 'to_grade']) delete (base as any)[k];
         return base;
       }),
     };
@@ -153,6 +162,13 @@ export async function taskRoutes(app: FastifyInstance) {
       task.type === 'ppt' ? allocationPublished(pool, id) : Promise.resolve(false),
     ]);
     const my = perms.studentEnrollmentId ? (await studentWork(pool, [perms.studentEnrollmentId], now, [id]))[0] ?? null : null;
+    // Who to hand physical work to: the CRs covering this class and subject (names only).
+    const crs = task.type !== 'ppt' && task.published_at
+      ? (await many(pool, `SELECT DISTINCT u.full_name FROM cr_assignments a JOIN users u ON u.id = a.user_id
+                             JOIN user_roles r ON r.user_id = a.user_id AND r.role = 'cr'
+                            WHERE a.class_id = $1 AND (a.class_subject_id IS NULL OR a.class_subject_id = $2) ORDER BY u.full_name`,
+          [task.class_id, task.class_subject_id])).map((r) => r.full_name as string)
+      : [];
     return {
       now,
       task: { ...task, created_by: undefined },
@@ -162,6 +178,7 @@ export async function taskRoutes(app: FastifyInstance) {
       topics: perms.viewRoster || published || task.selection_mode !== 'auto' ? topics : [],
       allocationPublished: published,
       my,
+      crs,
     };
   });
 
