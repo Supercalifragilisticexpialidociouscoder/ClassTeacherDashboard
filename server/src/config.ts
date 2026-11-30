@@ -34,6 +34,8 @@ const schema = z.object({
   JOB_INTERVAL_SECONDS: z.coerce.number().int().min(15).default(300),
 
   WEB_DIST_DIR: z.string().optional(),
+  // One-tap sign-in as any account, for local demos only. Refused in production.
+  DEMO_LOGIN: bool.default(false),
 });
 
 export type Config = z.infer<typeof schema> & { cookieSecure: boolean };
@@ -45,6 +47,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`Invalid configuration: ${issues}`);
   }
   const c = parsed.data;
+  if (c.DEMO_LOGIN && c.NODE_ENV === 'production') {
+    throw new Error('Invalid configuration: DEMO_LOGIN cannot be enabled when NODE_ENV=production');
+  }
   if (c.STORAGE_DRIVER === 's3' && (!c.S3_BUCKET || !c.S3_REGION)) {
     throw new Error('Invalid configuration: STORAGE_DRIVER=s3 requires S3_BUCKET and S3_REGION');
   }

@@ -7,6 +7,7 @@ export async function metaRoutes(app: FastifyInstance) {
     product: 'ClassFlow',
     academicTimezone: config.ACADEMIC_TIMEZONE,
     notificationDelivery: 'in-app (polled every 60 seconds)',
+    demoLogin: config.DEMO_LOGIN,
   }));
 
   app.get('/health', async (_req, reply) => {

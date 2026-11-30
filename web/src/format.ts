@@ -71,31 +71,105 @@ export const ROLE_LABEL: Record<string, string> = {
   student: 'Student', cr: 'Class representative', subject_teacher: 'Subject teacher', class_teacher: 'Class teacher', admin: 'Administrator',
 };
 
-export const TYPE_LABEL: Record<string, string> = { ppt: 'PPT presentation', assignment: 'Assignment', record: 'Observation record' };
+export const TYPE_LABEL: Record<string, string> = { ppt: 'Presentation', assignment: 'Assignment', record: 'Record' };
 
-type Tone = 'success' | 'warning' | 'danger' | 'info' | 'neutral';
-export const STATUS: Record<string, { label: string; tone: Tone }> = {
-  // work status
-  awaiting_allocation: { label: 'Awaiting allocation', tone: 'neutral' },
-  pending: { label: 'Pending', tone: 'info' },
-  overdue: { label: 'Overdue', tone: 'warning' },
-  missing: { label: 'Not submitted', tone: 'danger' },
-  submitted: { label: 'Submitted', tone: 'success' },
-  late: { label: 'Submitted late', tone: 'warning' },
-  submitted_late: { label: 'Submitted late', tone: 'warning' },
-  returned: { label: 'Returned for correction', tone: 'warning' },
-  collected: { label: 'Collected', tone: 'success' },
-  verified: { label: 'Checked', tone: 'success' },
-  correction_required: { label: 'Needs correction', tone: 'warning' },
-  not_collected: { label: 'Not collected', tone: 'neutral' },
-  // task status
-  draft: { label: 'Draft', tone: 'neutral' },
-  published: { label: 'Open', tone: 'info' },
-  closed: { label: 'Closed', tone: 'neutral' },
-  cancelled: { label: 'Cancelled', tone: 'danger' },
-  // marks
-  reviewed: { label: 'Reviewed', tone: 'info' },
-  finalized: { label: 'Finalized', tone: 'success' },
+type Tone = 'ok' | 'warn' | 'bad' | 'info' | '';
+
+/** "Fri, 5 Dec, 11:59 pm" in the academic timezone. */
+export function fmtShort(v: string | Date | null | undefined): string {
+  if (!v) return '—';
+  return dtf({ weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(v));
+}
+
+export const dayKey = (d: Date) => dtf({ year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+const timeOf = (d: Date) => dtf({ hour: 'numeric', minute: '2-digit' }).format(d);
+
+/** Human due-date text: "Due today, 5:00 pm", "Due tomorrow, 9:00 am", "Due Fri, 5 Dec", "Was due 3 Dec". */
+export function dueText(deadline: string | Date, now: string | Date = new Date()): string {
+  const d = new Date(deadline);
+  const n = new Date(now);
+  if (d.getTime() < n.getTime()) return `Was due ${dtf({ day: 'numeric', month: 'short' }).format(d)}`;
+  if (dayKey(d) === dayKey(n)) return `Due today, ${timeOf(d)}`;
+  if (dayKey(d) === dayKey(new Date(n.getTime() + 86_400_000))) return `Due tomorrow, ${timeOf(d)}`;
+  if (d.getTime() - n.getTime() < 6 * 86_400_000) return `Due ${dtf({ weekday: 'long' }).format(d)}, ${timeOf(d)}`;
+  return `Due ${dtf({ weekday: 'short', day: 'numeric', month: 'short' }).format(d)}`;
+}
+
+/** The student-facing word for a work status. */
+export const WORK: Record<string, { label: string; tone: Tone }> = {
+  awaiting_allocation: { label: 'Topic not assigned yet', tone: '' },
+  pending: { label: 'To do', tone: 'info' },
+  overdue: { label: 'Overdue', tone: 'warn' },
+  missing: { label: 'Missing', tone: 'bad' },
+  submitted: { label: 'Submitted', tone: 'ok' },
+  late: { label: 'Submitted late', tone: 'warn' },
+  submitted_late: { label: 'Submitted late', tone: 'warn' },
+  returned: { label: 'Needs changes', tone: 'warn' },
+  collected: { label: 'Handed in', tone: 'ok' },
+  verified: { label: 'Checked', tone: 'ok' },
+  correction_required: { label: 'Needs changes', tone: 'warn' },
+  not_collected: { label: 'Not handed in', tone: '' },
 };
 
-export const titleCase = (s: string) => s.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+export const TASK_STATUS: Record<string, { label: string; tone: Tone }> = {
+  draft: { label: 'Draft', tone: '' },
+  published: { label: 'Open', tone: 'info' },
+  closed: { label: 'Closed', tone: '' },
+  cancelled: { label: 'Cancelled', tone: 'bad' },
+};
+
+export const MARK_STATUS: Record<string, { label: string; tone: Tone }> = {
+  draft: { label: 'Draft', tone: '' },
+  reviewed: { label: 'Reviewed', tone: 'info' },
+  finalized: { label: 'Final', tone: 'ok' },
+};
+
+export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** "CSE CSE-A (2026-27)" -> "CSE-A": drops the year and a repeated department prefix. */
+export function classShort(label: string): string {
+  const noYear = label.replace(/\s*\(.*\)\s*$/, '');
+  const m = /^(\S+)\s+(\1\b.*)$/i.exec(noYear);
+  return m ? m[2] : noYear;
+}
+export const className = (dept: string, name: string) => (name.toUpperCase().startsWith(dept.toUpperCase()) ? name : `${dept} ${name}`);
+
+const SKIP = new Set(['dr.', 'dr', 'prof.', 'prof', 'mr.', 'mrs.', 'ms.', 'of', 'and', 'the', 'lab']);
+/** Two-letter initials: people use first + last name ("AR"), subjects the first two words ("CN"). */
+export function initials(name: string, kind: 'person' | 'subject' = 'person'): string {
+  const words = name.split(/\s+/).filter((w) => w && !SKIP.has(w.toLowerCase()));
+  if (!words.length) return '?';
+  const second = words.length > 1 ? (kind === 'person' ? words[words.length - 1] : words[1]) : words[0].slice(1);
+  return (words[0][0] + (second[0] ?? '')).toUpperCase();
+}
+
+/** Monday-to-Sunday of the current week in the academic timezone. */
+export function weekDays(now: string | Date = new Date()) {
+  const n = new Date(now);
+  const weekday = dtf({ weekday: 'short' }).format(n);
+  const offset = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(weekday);
+  return Array.from({ length: 7 }, (_, i) => {
+    const d = new Date(n.getTime() + (i - offset) * 86_400_000);
+    return { key: dayKey(d), name: dtf({ weekday: 'short' }).format(d), date: dtf({ day: 'numeric' }).format(d), today: i === offset };
+  });
+}
+
+/** Short date for list rows: "Today", "Tomorrow", "Thu", or "10 Dec". */
+export function shortDay(v: string | Date, now: string | Date = new Date()): { day: string; time: string } {
+  const d = new Date(v);
+  const n = new Date(now);
+  const time = dtf({ hour: 'numeric', minute: '2-digit' }).format(d);
+  if (dayKey(d) === dayKey(n)) return { day: 'Today', time };
+  if (dayKey(d) === dayKey(new Date(n.getTime() + 86_400_000))) return { day: 'Tmrw', time };
+  if (Math.abs(d.getTime() - n.getTime()) < 6 * 86_400_000 && d > n) return { day: dtf({ weekday: 'short' }).format(d), time };
+  return { day: dtf({ day: 'numeric', month: 'short' }).format(d), time };
+}
+
+export function greeting(now: string | Date = new Date()): string {
+  const h = Number(dtf({ hour: 'numeric', hourCycle: 'h23' }).format(new Date(now)));
+  return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+}
+
+export function fmtLongDate(v: string | Date = new Date()): string {
+  return dtf({ weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(v));
+}
