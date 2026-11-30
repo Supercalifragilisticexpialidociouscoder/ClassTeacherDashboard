@@ -4,6 +4,7 @@ import { useParams } from 'react-router-dom';
 import { api, downloadUrl, useAction, useApi } from '../../api';
 import { TYPE_LABEL, WORK, dueText, fmtBytes, fmtShort, plural } from '../../format';
 import { Button, ErrorState, Errors, Loading, PageHead, Pill, Section, UploadButton, useToast } from '../../ui';
+import { LabWork } from './LabWork';
 
 const lateRule = (t: any) =>
   t.late_policy === 'flat_percent' ? `${t.late_penalty_percent}% is deducted from late work.`
@@ -20,49 +21,44 @@ export function StudentTask() {
   const cutoffLater = new Date(t.final_cutoff).getTime() > new Date(t.effective_deadline).getTime();
   const extended = new Date(t.effective_deadline).getTime() !== new Date(t.original_deadline).getTime();
 
+  const details = (
+    <>
+      <Section title="Details" body>
+        <dl className="kv">
+          <dt>Due</dt><dd>{fmtShort(t.effective_deadline)}{extended && <span className="muted"> (extended)</span>}</dd>
+          {cutoffLater && <><dt>Last day for late work</dt><dd>{fmtShort(t.final_cutoff)}</dd></>}
+          {cutoffLater && <><dt>Late work</dt><dd>{lateRule(t)}</dd></>}
+          {t.type === 'ppt' && <><dt>File</dt><dd>{t.allowed_file_types.map((x: string) => x.toUpperCase()).join(' or ')}, up to {t.max_file_size_mb} MB</dd></>}
+        </dl>
+        {t.description && <p className="prose">{t.description}</p>}
+        {t.instructions && <p className="prose">{t.instructions}</p>}
+        {d.deadlineChanges.length > 0 && <p className="small muted">Deadline extended: {d.deadlineChanges[d.deadlineChanges.length - 1].reason}</p>}
+      </Section>
+
+      {d.files.length > 0 && (
+        <Section title="Files">
+          <ul className="list">
+            {d.files.map((f: any) => (
+              <li key={f.id}>
+                <a className="item" href={downloadUrl(f.file_id)}>
+                  <div className="item-main"><div className="item-title">{f.title || f.safe_name}</div><div className="item-meta">{f.kind === 'question_paper' ? 'Question paper' : f.kind === 'instructions' ? 'Instructions' : 'Reference'} · {fmtBytes(f.size_bytes)}</div></div>
+                  <div className="item-side"><Download className="chevron" /></div>
+                </a>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+    </>
+  );
+
   return (
     <main className="page">
       <PageHead back={{ to: '/', label: 'To do' }} title={t.title} sub={`${t.subject_code} ${t.subject_name} · ${TYPE_LABEL[t.type]}`} />
       <div className="stack">
-        {t.status === 'cancelled' ? <div className="note bad">This task was cancelled by your teacher.{t.cancel_reason ? ` ${t.cancel_reason}` : ''}</div>
-          : t.type === 'ppt' ? <PptNext detail={d} /> : <PhysicalNext detail={d} />}
-
-        {d.my?.mark && (
-          <div className="next ok">
-            <Pill tone="ok">Marks released</Pill>
-            <h2>{d.my.mark.finalScore} / {t.max_marks}</h2>
-            {Number(d.my.mark.penaltyPercent) > 0 && <p className="small">Includes a {d.my.mark.penaltyPercent}% late deduction (before deduction: {d.my.mark.rawScore}).</p>}
-            {d.my.mark.feedback && <p style={{ marginTop: 6 }}>{d.my.mark.feedback}</p>}
-          </div>
-        )}
-
-        <Section title="Details" body>
-          <dl className="kv">
-            <dt>Due</dt><dd>{fmtShort(t.effective_deadline)}{extended && <span className="muted"> (extended)</span>}</dd>
-            {cutoffLater && <><dt>Last day for late work</dt><dd>{fmtShort(t.final_cutoff)}</dd></>}
-            <dt>Marks</dt><dd>Out of {t.max_marks}</dd>
-            {cutoffLater && <><dt>Late work</dt><dd>{lateRule(t)}</dd></>}
-            {t.type === 'ppt' && <><dt>File</dt><dd>{t.allowed_file_types.map((x: string) => x.toUpperCase()).join(' or ')}, up to {t.max_file_size_mb} MB</dd></>}
-          </dl>
-          {t.description && <p className="prose">{t.description}</p>}
-          {t.instructions && <p className="prose">{t.instructions}</p>}
-          {d.deadlineChanges.length > 0 && <p className="small muted">Deadline extended: {d.deadlineChanges[d.deadlineChanges.length - 1].reason}</p>}
-        </Section>
-
-        {d.files.length > 0 && (
-          <Section title="Files">
-            <ul className="list">
-              {d.files.map((f: any) => (
-                <li key={f.id}>
-                  <a className="item" href={downloadUrl(f.file_id)}>
-                    <div className="item-main"><div className="item-title">{f.title || f.safe_name}</div><div className="item-meta">{f.kind === 'question_paper' ? 'Question paper' : f.kind === 'instructions' ? 'Instructions' : 'Reference'} · {fmtBytes(f.size_bytes)}</div></div>
-                    <div className="item-side"><Download className="chevron" /></div>
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </Section>
-        )}
+        {t.status === 'cancelled' ? <><div className="note bad">This task was cancelled by your teacher.{t.cancel_reason ? ` ${t.cancel_reason}` : ''}</div>{details}</>
+          : t.type === 'lab' ? <LabWork detail={d}>{details}</LabWork>
+            : <>{t.type === 'ppt' ? <PptNext detail={d} /> : <PhysicalNext detail={d} />}{details}</>}
       </div>
     </main>
   );

@@ -1,6 +1,6 @@
 import { Check, Download, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { api, downloadUrl, useAction } from '../../api';
 import { className, fmtBytes, fmtShort, fromInputValue, toInputValue } from '../../format';
 import { Button, Confirm, Dialog, Errors, Field, Section, UploadButton, useToast } from '../../ui';
@@ -28,11 +28,12 @@ export function SetupStep({ detail }: { detail: any }) {
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [extending, setExtending] = useState(false);
   const ppt = t.type === 'ppt';
+  const lab = t.type === 'lab';
   const draft = t.status === 'draft';
   const paper = detail.files.some((f: any) => f.kind === 'question_paper' || f.kind === 'instructions');
   const future = new Date(t.final_cutoff) > new Date(detail.now);
   const checklist = [
-    ppt ? { ok: detail.topics.length > 0, text: 'Add the topics' } : { ok: paper, text: 'Upload the question paper (PDF)' },
+    ppt ? { ok: detail.topics.length > 0, text: 'Add the topics' } : lab ? { ok: detail.steps.length > 0, text: 'Add the steps' } : { ok: paper, text: 'Upload the question paper (PDF)' },
     { ok: future, text: 'Due date is in the future' },
   ];
   const ready = checklist.every((c) => c.ok);
@@ -55,7 +56,8 @@ export function SetupStep({ detail }: { detail: any }) {
         <dl className="kv">
           <dt>Due</dt><dd>{fmtShort(t.effective_deadline)}{t.effective_deadline !== t.original_deadline && <span className="muted"> (extended from {fmtShort(t.original_deadline)})</span>}</dd>
           <dt>Late work</dt><dd>{lateRule(t)}</dd>
-          <dt>Marks</dt><dd>Out of {t.max_marks}</dd>
+          <dt>Marks</dt><dd>Out of {t.max_marks} · teachers only</dd>
+          {lab && <><dt>Steps</dt><dd>{detail.steps.length ? `${detail.steps.length}, each with a screenshot (up to 3)` : 'None yet'} · <Link to={`/manage/${t.id}/steps`}>{p.manage && t.status !== 'closed' && t.status !== 'cancelled' ? 'Edit steps' : 'See steps'}</Link></dd></>}
           {ppt && <><dt>Presentation</dt><dd>{t.ppt_mode === 'group' ? `Groups of ${t.group_min_size}–${t.group_max_size} (usually ${t.group_target_size})` : 'Each student presents'} · {topicRule(t)}</dd></>}
           {ppt && <><dt>Uploads</dt><dd>{t.allowed_file_types.map((x: string) => x.toUpperCase()).join(', ')}, up to {t.max_file_size_mb} MB, {t.max_resubmissions} extra upload(s)</dd></>}
           {t.missing_policy === 'propose_zero' && <><dt>Nothing handed in</dt><dd>0 marks suggested for you to confirm</dd></>}
@@ -72,7 +74,7 @@ export function SetupStep({ detail }: { detail: any }) {
         )}
       </Section>
 
-      <Section title={ppt ? 'Reference files' : 'Question paper and files'}>
+      <Section title={ppt || lab ? 'Reference files' : 'Question paper and files'}>
         {detail.files.length > 0 && (
           <ul className="list">
             {detail.files.map((f: any) => (
@@ -91,7 +93,7 @@ export function SetupStep({ detail }: { detail: any }) {
         )}
         {p.manage && t.status !== 'cancelled' && (
           <div className="actions" style={{ marginTop: detail.files.length ? 14 : 0 }}>
-            {!ppt && <UploadButton url={`/tasks/${t.id}/files?kind=question_paper`} accept=".pdf,application/pdf" primary={!paper}
+            {!ppt && !lab && <UploadButton url={`/tasks/${t.id}/files?kind=question_paper`} accept=".pdf,application/pdf" primary={!paper}
               label={paper ? 'Replace question paper' : 'Upload question paper (PDF)'} onDone={() => toast.ok('Question paper uploaded')} />}
             <UploadButton url={`/tasks/${t.id}/files?kind=reference`} label="Add a reference file" onDone={() => toast.ok('File added')} />
           </div>

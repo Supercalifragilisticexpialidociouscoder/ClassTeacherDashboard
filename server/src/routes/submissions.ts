@@ -66,7 +66,7 @@ export async function submissionRoutes(app: FastifyInstance) {
     const auth = requireAuth(req);
     const qy = parse(z.object({ groupId: z.uuid().optional(), note: z.string().trim().max(500).default('') }), req.query);
     const { task, perms } = await taskForRequest(req, pool, id);
-    if (task.type !== 'ppt') throw badRequest('This task is collected physically by your CR; there is nothing to upload');
+    if (task.type !== 'ppt') throw badRequest(task.type === 'lab' ? 'Lab practicals are submitted step by step with screenshots' : 'This task is collected physically by your CR; there is nothing to upload');
 
     let groupId: string;
     let role: 'student' | 'cr';

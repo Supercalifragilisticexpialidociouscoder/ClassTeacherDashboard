@@ -1,7 +1,7 @@
 import type { FastifyBaseLogger } from 'fastify';
 import type { Deps } from '../app.js';
 import { type Client, type Queryable, type Pool, dbNow, many, tx } from '../db/pool.js';
-import { OUTSTANDING, type WorkStatus, physicalStatus, pptStatus } from '../lib/status.js';
+import { LAB_COLS, LAB_JOIN, OUTSTANDING, type WorkStatus, workStatus } from '../lib/status.js';
 import { SYSTEM_ACTOR, audit } from './audit.js';
 import { notify, teacherUserIdsFor } from './notifications.js';
 import { type TaskRow, TASK_SELECT, publishTask } from './tasks.js';
@@ -9,18 +9,19 @@ import { type TaskRow, TASK_SELECT, publishTask } from './tasks.js';
 /** Students whose work on a task is still outstanding, with their current status. */
 export async function outstandingStudents(q: Queryable, task: TaskRow, now: Date) {
   const rows = await many(q, `
-    SELECT e.id AS enrollment_id, e.student_id, sb.status AS submission_status, ce.status AS collection_status
+    SELECT e.id AS enrollment_id, e.student_id, sb.status AS submission_status, ce.status AS collection_status, ${LAB_COLS}
       FROM enrollments e
       LEFT JOIN group_members gm ON gm.task_id = $1 AND gm.enrollment_id = e.id AND gm.left_at IS NULL
       LEFT JOIN submissions sb ON sb.group_id = gm.group_id
       LEFT JOIN collection_entries ce ON ce.task_id = $1 AND ce.enrollment_id = e.id
+      ${LAB_JOIN('$1', 'e.id')}
      WHERE e.class_id = $2 AND e.status = 'active'`, [task.id, task.class_id]);
   return rows
-    .map((r) => ({ ...r, status: (task.type === 'ppt' ? pptStatus(task, r.submission_status, now) : physicalStatus(task, r.collection_status, now)) as WorkStatus }))
+    .map((r) => ({ ...r, status: workStatus({ ...r, type: task.type, effective_deadline: task.effective_deadline, final_cutoff: task.final_cutoff }, now) as WorkStatus }))
     .filter((r) => OUTSTANDING.includes(r.status) && r.status !== 'awaiting_allocation');
 }
 
-const label = (t: TaskRow) => (t.type === 'ppt' ? 'presentation' : t.type === 'assignment' ? 'assignment' : 'observation record');
+const label = (t: TaskRow) => (t.type === 'ppt' ? 'presentation' : t.type === 'assignment' ? 'assignment' : t.type === 'lab' ? 'lab practical' : 'observation record');
 
 export async function publishScheduledTasks(pool: Pool, log?: FastifyBaseLogger) {
   const due = await many<TaskRow>(pool, `${TASK_SELECT} WHERE t.status = 'draft' AND t.publish_at IS NOT NULL AND t.publish_at <= now()`);
@@ -118,7 +119,7 @@ export async function processCutoffs(pool: Pool) {
       const cutoffIso = new Date(task.final_cutoff).toISOString();
       await notify(c, missing.map((m) => m.student_id), {
         type: 'final_non_submission', taskId: id, link: `/tasks/${id}`, dedupeKey: `final-missing:${id}:${cutoffIso}`,
-        title: `Not submitted: ${task.title}`, body: `The final cutoff has passed and no ${label(task)} was recorded for you.${zeros ? ' A zero mark has been proposed, pending teacher review.' : ''}`,
+        title: `Not submitted: ${task.title}`, body: `The final cutoff has passed and no ${label(task)} was recorded for you.`,
       });
       await notify(c, await teacherUserIdsFor(c, task.class_subject_id), {
         type: 'final_non_submission', taskId: id, link: `/tasks/${id}`, dedupeKey: `final-missing-summary:${id}:${cutoffIso}`,

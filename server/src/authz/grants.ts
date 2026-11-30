@@ -12,7 +12,7 @@ export interface Grants {
   roles: Role[];
   isAdmin: boolean;
   enrollments: { enrollmentId: string; classId: string; rollNumber: string }[];
-  crScopes: { classId: string; classSubjectId: string | null; canUploadOnBehalf: boolean; canFinalize: boolean }[];
+  crScopes: { classId: string; classSubjectId: string | null; canUploadOnBehalf: boolean }[];
   teaching: { classSubjectId: string; classId: string; canFinalize: boolean }[];
   classTeacherOf: { classId: string; canFinalize: boolean }[];
 }
@@ -29,7 +29,7 @@ export async function loadGrants(q: Queryable, userId: string): Promise<Grants> 
       : [],
     has('cr')
       ? many(q, `SELECT a.class_id AS "classId", a.class_subject_id AS "classSubjectId",
-                        a.can_upload_on_behalf AS "canUploadOnBehalf", a.can_finalize_marks AS "canFinalize"
+                        a.can_upload_on_behalf AS "canUploadOnBehalf"
                    FROM cr_assignments a JOIN class_sections c ON c.id = a.class_id
                   WHERE a.user_id = $1 AND c.is_active`, [userId])
       : [],

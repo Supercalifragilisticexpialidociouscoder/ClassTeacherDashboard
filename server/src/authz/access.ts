@@ -8,7 +8,7 @@ export interface ScopeTarget {
 
 export interface Scope {
   enrollment: { enrollmentId: string; rollNumber: string } | null;
-  cr: { canUploadOnBehalf: boolean; canFinalize: boolean } | null;
+  cr: { canUploadOnBehalf: boolean } | null;
   teacher: { canFinalize: boolean } | null;
   classTeacher: { canFinalize: boolean } | null;
   admin: boolean;
@@ -21,7 +21,7 @@ export function scopeFor(g: Grants, t: ScopeTarget): Scope {
   const classTeacher = g.classTeacherOf.find((s) => s.classId === t.classId) ?? null;
   return {
     enrollment: enrollment && { enrollmentId: enrollment.enrollmentId, rollNumber: enrollment.rollNumber },
-    cr: cr.length ? { canUploadOnBehalf: cr.some((c) => c.canUploadOnBehalf), canFinalize: cr.some((c) => c.canFinalize) } : null,
+    cr: cr.length ? { canUploadOnBehalf: cr.some((c) => c.canUploadOnBehalf) } : null,
     teacher: teacher && { canFinalize: teacher.canFinalize },
     classTeacher: classTeacher && { canFinalize: classTeacher.canFinalize },
     admin: g.isAdmin,
@@ -31,7 +31,7 @@ export function scopeFor(g: Grants, t: ScopeTarget): Scope {
 export interface TaskRef {
   class_id: string;
   class_subject_id: string;
-  type: 'ppt' | 'assignment' | 'record';
+  type: 'ppt' | 'assignment' | 'record' | 'lab';
   status: 'draft' | 'published' | 'closed' | 'cancelled';
   published_at: Date | null;
 }
@@ -39,6 +39,7 @@ export interface TaskRef {
 /**
  * The permission matrix for one task (see docs/ARCHITECTURE.md). Every protected endpoint
  * checks one of these flags server-side; the UI only uses them to decide what to show.
+ * Marks are for teachers only: no student — class representatives included — can view or finalize them.
  */
 export interface TaskPermissions {
   view: boolean;
@@ -59,7 +60,7 @@ export function taskPermissions(g: Grants, task: TaskRef): { perms: TaskPermissi
   const s = scopeFor(g, { classId: task.class_id, classSubjectId: task.class_subject_id });
   const released = task.published_at !== null && task.status !== 'draft';
   const staff = !!(s.teacher || s.classTeacher);
-  const physical = task.type !== 'ppt';
+  const physical = task.type === 'assignment' || task.type === 'record';
   const crActive = !!s.cr && released;
   return {
     scope: s,
@@ -69,12 +70,12 @@ export function taskPermissions(g: Grants, task: TaskRef): { perms: TaskPermissi
       manage: !!s.teacher,
       grade: !!s.teacher,
       review: staff,
-      finalize: !!(s.teacher?.canFinalize || s.classTeacher?.canFinalize || (crActive && s.cr?.canFinalize)),
+      finalize: !!(s.teacher?.canFinalize || s.classTeacher?.canFinalize),
       collect: crActive && physical && (task.status === 'published' || task.status === 'closed'),
       correctCollection: physical && (crActive || !!s.teacher),
-      submitOnBehalf: crActive && !physical && !!s.cr?.canUploadOnBehalf,
+      submitOnBehalf: crActive && task.type === 'ppt' && !!s.cr?.canUploadOnBehalf,
       viewSubmissionFiles: staff,
-      viewMarks: staff || (crActive && !!s.cr?.canFinalize),
+      viewMarks: staff,
       studentEnrollmentId: released ? (s.enrollment?.enrollmentId ?? null) : null,
     },
   };

@@ -134,16 +134,20 @@ describe('grading and finalization', () => {
     // teacherB's mapping has can_finalize = false; CRs never finalize without a grant; students never.
     expect(await code(api(ctx.app, teacherB, 'POST', `/api/tasks/${id}/marks/finalize`, { enrollmentIds: ids }))).toBe(403);
     expect(await code(api(ctx.app, cr, 'POST', `/api/tasks/${id}/marks/finalize`, { enrollmentIds: ids }))).toBe(403);
-    // Students cannot see unfinalized marks.
     const s0 = await ctx.as(students[0].email);
-    expect((await api(ctx.app, s0, 'GET', `/api/tasks/${id}`)).my.mark).toBeNull();
     expect(await code(api(ctx.app, s0, 'GET', `/api/tasks/${id}/marks`))).toBe(403);
     // The class teacher (can_finalize) finalizes.
     await api(ctx.app, ct, 'POST', `/api/tasks/${id}/marks/finalize`, { enrollmentIds: ids });
+    // Marks are for teachers only: even finalized marks never reach the student, by any route.
     const mine = await api(ctx.app, s0, 'GET', `/api/tasks/${id}`);
-    expect(mine.my.mark.finalScore).toBe(20);
-    // A student cannot see a classmate's marks.
-    expect((await api(ctx.app, s0, 'GET', '/api/me/marks')).marks.every((m: any) => m.enrollmentId === students[0].enrollmentId)).toBe(true);
+    expect(mine.my).not.toHaveProperty('mark');
+    expect(mine.task.max_marks).toBeUndefined();
+    const list = await api(ctx.app, s0, 'GET', '/api/tasks?as=student');
+    expect(JSON.stringify(list)).not.toMatch(/"(mark|max_marks|final_score|raw_score|marks_finalized)"/);
+    expect(await code(api(ctx.app, s0, 'GET', '/api/me/marks'))).toBe(404);
+    expect(await code(api(ctx.app, cr, 'GET', `/api/tasks/${id}/marks`))).toBe(403);
+    const notes = await api(ctx.app, s0, 'GET', '/api/notifications');
+    expect(JSON.stringify(notes)).not.toMatch(/marks/i);
     const audit = await one(ctx.pool, `SELECT actor_id, actor_role FROM audit_events WHERE action = 'marks.finalized' AND task_id = $1 LIMIT 1`, [id]);
     expect(audit).toEqual({ actor_id: ctx.fx.users.classTeacher.id, actor_role: 'class_teacher' });
   });

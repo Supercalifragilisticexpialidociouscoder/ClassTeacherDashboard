@@ -19,6 +19,7 @@ import { authRoutes } from './routes/auth.js';
 import { classRoutes } from './routes/classes.js';
 import { collectionRoutes } from './routes/collection.js';
 import { fileRoutes } from './routes/files.js';
+import { labRoutes } from './routes/lab.js';
 import { markRoutes } from './routes/marks.js';
 import { meRoutes } from './routes/me.js';
 import { metaRoutes } from './routes/meta.js';
@@ -141,6 +142,7 @@ export async function buildApp(deps: Deps): Promise<FastifyInstance> {
     await api.register(submissionRoutes);
     await api.register(collectionRoutes);
     await api.register(markRoutes);
+    await api.register(labRoutes);
     await api.register(fileRoutes);
     await api.register(notificationRoutes);
     await api.register(meRoutes);

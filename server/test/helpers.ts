@@ -123,7 +123,7 @@ export async function setup(opts: { students?: number; storage?: (dir: string) =
 
 export const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
 
-export function taskPayload(classSubjectId: string, type: 'ppt' | 'assignment' | 'record', extra: Record<string, unknown> = {}) {
+export function taskPayload(classSubjectId: string, type: 'ppt' | 'assignment' | 'record' | 'lab', extra: Record<string, unknown> = {}) {
   return {
     classSubjectId, type, title: `${type} task ${Math.random().toString(36).slice(2, 7)}`, description: 'Test task', maxMarks: 20,
     deadline: inHours(48), finalCutoff: inHours(96), latePolicy: 'percent_per_day', latePenaltyPercent: 10, latePenaltyCapPercent: 50,

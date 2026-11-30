@@ -5,7 +5,7 @@ import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useApi } from '../api';
 import { type Role, useAuth } from '../auth';
-import { ROLE_LABEL, classShort, initials } from '../format';
+import { ROLE_LABEL, classShort, initials, isPhysical } from '../format';
 import { Loading, PageErrorBoundary, Segment, type ThemeChoice, useTheme } from './index';
 
 interface NavItem { to: string; label: string; icon: ReactNode; badge?: number }
@@ -18,13 +18,12 @@ function useNav(): NavItem[] {
   const crTasks = useApi<{ tasks: any[] }>(has('cr') ? '/tasks?as=cr' : null).data?.tasks ?? [];
   const teacherTasks = useApi<{ tasks: any[] }>(has('subject_teacher') ? '/tasks?as=subject_teacher' : null).data?.tasks ?? [];
   const todo = studentTasks.filter((t) => t.status !== 'cancelled' && ['awaiting_allocation', 'pending', 'overdue', 'returned', 'correction_required'].includes(t.my?.status)).length;
-  const collect = crTasks.filter((t) => t.type !== 'ppt' && t.status === 'published' && (t.collected ?? 0) < t.student_count).length;
+  const collect = crTasks.filter((t) => isPhysical(t.type) && t.status === 'published' && (t.collected ?? 0) < t.student_count).length;
   const toMark = teacherTasks.reduce((n, t) => n + (t.to_grade ?? 0), 0);
 
   const items: NavItem[] = [];
   if (student) items.push({ to: '/', label: 'To do', icon: <ListTodo />, badge: todo || undefined });
   if (has('cr')) items.push({ to: '/collect', label: 'Collect', icon: <ClipboardCheck />, badge: collect || undefined });
-  if (student) items.push({ to: '/marks', label: 'Marks', icon: <GraduationCap /> });
   if (has('subject_teacher')) items.push({ to: student ? '/teaching' : '/', label: 'Teaching', icon: <LayoutGrid />, badge: toMark || undefined });
   if (has('class_teacher')) items.push({ to: '/class', label: 'My class', icon: <Users /> });
   if (has('subject_teacher') || has('class_teacher') || has('admin')) items.push({ to: '/reports', label: 'Reports', icon: <FileText /> });

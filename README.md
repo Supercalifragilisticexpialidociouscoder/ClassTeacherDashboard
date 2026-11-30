@@ -4,8 +4,9 @@ College academic workflow system for students, class representatives, subject te
 
 * **PPT studio** — individual or group presentations; automatic, student-choice or hybrid topic allocation from the real class roster, with preview, editing, versioned publication and shared group submissions.
 * **Assignments and observation records** — question-paper PDFs downloaded by students, physical hand-in recorded by CRs (who and when), CR verification of records, teacher review.
+* **Lab practicals** (merged from LabTrack) — the teacher publishes a practical as steps with expected output; each student attaches screenshots to every step (compressed in the browser, up to 3 per step), ticks it and submits; the teacher verifies step by step and approves with marks or sends it back with notes.
 * **Deadlines** — original/effective deadline, audited extensions, late penalties, final cutoff, all enforced on the server clock.
-* **Grading** — draft → reviewed → finalized, finalize permissions per teacher, audited corrections; finalized marks are protected by a database trigger.
+* **Grading** — draft → reviewed → finalized, finalize permissions per teacher, audited corrections; finalized marks are protected by a database trigger. **Marks are visible to teachers only**: no student, class representatives included, can see or finalize them through any page or API.
 * **Notifications, reports (CSV), private file storage and an append-only audit log.**
 
 **Stack:** TypeScript · Fastify 5 · PostgreSQL 15+ (raw SQL migrations) · React 19 + Vite · private storage (local directory or S3-compatible).
@@ -43,7 +44,7 @@ Open http://localhost:5173. The API runs on port 4000; Vite proxies `/api` to it
 | `suresh.reddy@classflow.local` | Subject teacher (CS504 lab; cannot finalize marks) |
 | `23cse001@student.classflow.local` | Student and CR of CSE-A (all subjects, may upload on behalf) |
 | `23cse045@student.classflow.local` | Student and CR for CS504 lab records |
-| `23cse006@student.classflow.local` | Student in CSE-A |
+| `23cse006@student.classflow.local` | Student in CSE-A (lab practicals: one approved, one sent back, one to start) |
 
 ## Commands
 
@@ -60,6 +61,6 @@ Open http://localhost:5173. The API runs on port 4000; Vite proxies `/api` to it
 
 ## Verification status
 
-* 58 automated tests pass, covering the 20 required scenarios and regressions found during browser testing: access control and IDOR, allocation coverage and balancing, concurrent topic selection, draft/published isolation, group submissions, file-signature validation, storage outages, deadline boundaries and extensions, physical collection rights, grading stages, finalized-mark protection, audit immutability, notification deduplication, and report accuracy.
+* 65 automated tests pass, covering the 20 required scenarios and regressions found during browser testing: access control and IDOR, allocation coverage and balancing, concurrent topic selection, draft/published isolation, group submissions, file-signature validation, storage outages, deadline boundaries and extensions, physical collection rights, lab practical evidence, review and lateness, marks never reaching students, grading stages, finalized-mark protection, audit immutability, notification deduplication, and report accuracy.
 * Every role's screens were exercised in a browser against the seeded API, in light and dark themes, at laptop width and at 375px phone width (an automated sweep loads every page for every demo role and flags errors, pages stuck loading, and sideways scrolling). The production build was checked under the API's Content-Security-Policy.
 * Not verified: the S3 storage driver against a real bucket, and email/push notifications (not implemented; in-app notifications are polled every minute).

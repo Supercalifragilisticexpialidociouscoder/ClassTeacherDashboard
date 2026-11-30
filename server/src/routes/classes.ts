@@ -5,7 +5,7 @@ import { ROLES } from '../authz/grants.js';
 import { dbNow, many, one, tx } from '../db/pool.js';
 import { actorOf, parse, requireAuth } from '../http.js';
 import { badRequest, forbidden, notFound } from '../lib/errors.js';
-import { physicalStatus, pptStatus } from '../lib/status.js';
+import { COMPLETED, TASK_TYPES, isLateRow, workStatus } from '../lib/status.js';
 import { audit } from '../services/audit.js';
 import { workRows } from '../services/reports.js';
 import { visibleClassIds } from '../services/scopes.js';
@@ -63,35 +63,35 @@ export async function classRoutes(app: FastifyInstance) {
                     FROM class_subjects cs JOIN subjects s ON s.id = cs.subject_id
                     LEFT JOIN class_subject_teachers cst ON cst.class_subject_id = cs.id LEFT JOIN users u ON u.id = cst.teacher_id
                    WHERE cs.class_id = $1 GROUP BY cs.id, s.code, s.name ORDER BY s.code`, [id]),
-      many(pool, `SELECT a.id, a.class_subject_id, u.full_name AS name, s.code AS subject_code, a.can_upload_on_behalf, a.can_finalize_marks
+      many(pool, `SELECT a.id, a.class_subject_id, u.full_name AS name, s.code AS subject_code, a.can_upload_on_behalf
                     FROM cr_assignments a JOIN users u ON u.id = a.user_id LEFT JOIN class_subjects cs ON cs.id = a.class_subject_id
                     LEFT JOIN subjects s ON s.id = cs.subject_id WHERE a.class_id = $1 ORDER BY u.full_name`, [id]),
       many(pool, `SELECT u.id, u.full_name AS name, ct.can_finalize FROM class_teachers ct JOIN users u ON u.id = ct.teacher_id WHERE ct.class_id = $1`, [id]),
     ]);
-    const work = await workRows(pool, { admin: true, classSubjectIds: [], classIds: [], crClassSubjectIds: [], crClassIds: [] }, { classId: id }, ['ppt', 'assignment', 'record']);
+    const work = await workRows(pool, { admin: true, classSubjectIds: [], classIds: [], crClassSubjectIds: [], crClassIds: [] }, { classId: id }, TASK_TYPES);
     const perSubject = new Map<string, any>();
     const queues = { collectedAwaitingCheck: 0, awaitingGrading: 0, draftMarks: 0, awaitingFinalization: 0, corrections: 0, returnedSubmissions: 0, missing: 0, overdue: 0, late: 0 };
     const tasks = new Map<string, any>();
     for (const r of work) {
-      const status = r.type === 'ppt' ? pptStatus(r, r.submission_status, now) : physicalStatus(r, r.collection_status, now);
+      const status = workStatus(r, now);
       const s = perSubject.get(r.class_subject_id) ?? { total: 0, completed: 0, outstanding: 0, missing: 0, late: 0, finalized: 0, tasks: new Set<string>() };
       perSubject.set(r.class_subject_id, s);
       s.total++;
       s.tasks.add(r.task_id);
-      if (['submitted', 'late', 'collected', 'verified'].includes(status)) s.completed++;
+      if (COMPLETED.includes(status)) s.completed++;
       else if (status === 'missing') { s.missing++; queues.missing++; }
       else { s.outstanding++; if (status === 'overdue') queues.overdue++; }
-      if (status === 'late' || (r.type !== 'ppt' && r.collection_late)) { s.late++; queues.late++; }
+      if (isLateRow(r)) { s.late++; queues.late++; }
       if (r.mark_status === 'finalized') s.finalized++;
       if (r.type === 'record' && status === 'collected') queues.collectedAwaitingCheck++;
       if (status === 'correction_required') queues.corrections++;
       if (status === 'returned') queues.returnedSubmissions++;
-      if (!r.mark_id && ['submitted', 'late', 'verified'].includes(status) || (r.type === 'assignment' && status === 'collected' && !r.mark_id)) queues.awaitingGrading++;
+      if (!r.mark_id && (['submitted', 'late', 'verified', 'approved'].includes(status) || (r.type === 'assignment' && status === 'collected'))) queues.awaitingGrading++;
       if (r.mark_status === 'draft') queues.draftMarks++;
       if (r.mark_status === 'reviewed') queues.awaitingFinalization++;
       const t = tasks.get(r.task_id) ?? { id: r.task_id, title: r.task_title, type: r.type, subject_code: r.subject_code, effective_deadline: r.effective_deadline, final_cutoff: r.final_cutoff, original_deadline: r.original_deadline, task_status: r.task_status, total: 0, completed: 0, missing: 0, finalized: 0 };
       t.total++;
-      if (['submitted', 'late', 'collected', 'verified'].includes(status)) t.completed++;
+      if (COMPLETED.includes(status)) t.completed++;
       if (status === 'missing') t.missing++;
       if (r.mark_status === 'finalized') t.finalized++;
       tasks.set(r.task_id, t);
@@ -130,15 +130,15 @@ export async function classRoutes(app: FastifyInstance) {
        ORDER BY length(e.roll_number), e.roll_number`, [id, qy.includeWithdrawn === 'true', qy.q ?? null]);
     if (!full) return { full, students: students.map(({ user_id, ...s }) => s) };
     const now = await dbNow(pool);
-    const work = await workRows(pool, { admin: true, classSubjectIds: [], classIds: [], crClassSubjectIds: [], crClassIds: [] }, { classId: id }, ['ppt', 'assignment', 'record']);
+    const work = await workRows(pool, { admin: true, classSubjectIds: [], classIds: [], crClassSubjectIds: [], crClassIds: [] }, { classId: id }, TASK_TYPES);
     const stats = new Map<string, { outstanding: number; missing: number; late: number; completed: number; finalized: number }>();
     for (const r of work) {
       const s = stats.get(r.enrollment_id) ?? { outstanding: 0, missing: 0, late: 0, completed: 0, finalized: 0 };
-      const status = r.type === 'ppt' ? pptStatus(r, r.submission_status, now) : physicalStatus(r, r.collection_status, now);
+      const status = workStatus(r, now);
       if (status === 'missing') s.missing++;
       else if (['pending', 'overdue', 'returned', 'correction_required', 'awaiting_allocation'].includes(status)) s.outstanding++;
       else s.completed++;
-      if (status === 'late' || (r.type !== 'ppt' && r.collection_late)) s.late++;
+      if (isLateRow(r)) s.late++;
       if (r.mark_status === 'finalized') s.finalized++;
       stats.set(r.enrollment_id, s);
     }
@@ -160,7 +160,7 @@ export async function classRoutes(app: FastifyInstance) {
                     FROM class_subjects cs JOIN subjects s ON s.id = cs.subject_id
                     LEFT JOIN class_subject_teachers t ON t.class_subject_id = cs.id LEFT JOIN users u ON u.id = t.teacher_id
                    WHERE cs.class_id = $1 GROUP BY cs.id, s.id ORDER BY s.code`, [id]),
-      many(pool, `SELECT a.id, a.user_id, u.full_name AS name, a.class_subject_id, s.code AS subject_code, a.can_upload_on_behalf, a.can_finalize_marks,
+      many(pool, `SELECT a.id, a.user_id, u.full_name AS name, a.class_subject_id, s.code AS subject_code, a.can_upload_on_behalf,
                          EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id = a.user_id AND r.role = 'cr') AS role_granted
                     FROM cr_assignments a JOIN users u ON u.id = a.user_id LEFT JOIN class_subjects cs ON cs.id = a.class_subject_id
                     LEFT JOIN subjects s ON s.id = cs.subject_id WHERE a.class_id = $1 ORDER BY u.full_name, s.code`, [id]),
@@ -208,20 +208,19 @@ export async function classRoutes(app: FastifyInstance) {
 
   app.post('/classes/:id/crs', async (req) => {
     const { id } = req.params as { id: string };
-    const body = parse(z.object({ userId: z.uuid(), classSubjectId: z.uuid().nullable(), canUploadOnBehalf: z.boolean().default(false), canFinalizeMarks: z.boolean().default(false) }), req.body);
+    // CRs are students: they never get access to marks, so there is no finalize option here.
+    const body = parse(z.object({ userId: z.uuid(), classSubjectId: z.uuid().nullable(), canUploadOnBehalf: z.boolean().default(false) }), req.body);
     const { access } = await loadClass(req, pool, id);
     const role = requireMappingRights(access);
-    if (body.canFinalizeMarks && !access.admin) throw forbidden('Only an administrator can grant a CR permission to finalize marks');
     await tx(pool, async (c) => {
       const user = await one(c, `SELECT u.full_name, EXISTS (SELECT 1 FROM user_roles r WHERE r.user_id = u.id AND r.role = 'cr') AS has_role FROM users u WHERE u.id = $1 AND u.is_active`, [body.userId]);
       if (!user) throw badRequest('User not found');
       if (!user.has_role) throw badRequest('Ask an administrator to grant this student the CR role first');
       if (body.classSubjectId && !(await one(c, 'SELECT 1 FROM class_subjects WHERE id = $1 AND class_id = $2', [body.classSubjectId, id]))) throw badRequest('Subject is not offered in this class');
-      const r = await one(c, `INSERT INTO cr_assignments (class_id, user_id, class_subject_id, can_upload_on_behalf, can_finalize_marks, assigned_by)
-                              VALUES ($1,$2,$3,$4,$5,$6)
-                              ON CONFLICT (class_id, user_id, class_subject_id) DO UPDATE SET can_upload_on_behalf = EXCLUDED.can_upload_on_behalf,
-                                can_finalize_marks = ${access.admin ? 'EXCLUDED.can_finalize_marks' : 'cr_assignments.can_finalize_marks'}
-                              RETURNING id`, [id, body.userId, body.classSubjectId, body.canUploadOnBehalf, body.canFinalizeMarks, req.auth!.user.id]);
+      const r = await one(c, `INSERT INTO cr_assignments (class_id, user_id, class_subject_id, can_upload_on_behalf, assigned_by)
+                              VALUES ($1,$2,$3,$4,$5)
+                              ON CONFLICT (class_id, user_id, class_subject_id) DO UPDATE SET can_upload_on_behalf = EXCLUDED.can_upload_on_behalf
+                              RETURNING id`, [id, body.userId, body.classSubjectId, body.canUploadOnBehalf, req.auth!.user.id]);
       await audit(c, actorOf(req, role), { action: 'mapping.cr_assigned', entityType: 'cr_assignment', entityId: r.id, classId: id, summary: `Assigned ${user.full_name} as CR${body.classSubjectId ? ' for one subject' : ' for all subjects'}`, after: body });
     });
     return { ok: true };

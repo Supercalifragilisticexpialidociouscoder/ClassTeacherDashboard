@@ -5,7 +5,7 @@ import { dbNow, many, one, tx } from '../db/pool.js';
 import { actorOf, parse } from '../http.js';
 import { AppError, badRequest, forbidden } from '../lib/errors.js';
 import { evaluateTiming } from '../lib/deadlines.js';
-import { physicalStatus } from '../lib/status.js';
+import { isPhysical, physicalStatus } from '../lib/status.js';
 import { audit } from '../services/audit.js';
 import { notify, teacherUserIdsFor } from '../services/notifications.js';
 import { ensureCollectionEntries, taskForRequest } from '../services/tasks.js';
@@ -33,7 +33,7 @@ export async function collectionRoutes(app: FastifyInstance) {
   app.get('/tasks/:id/collection', async (req) => {
     const { id } = req.params as { id: string };
     const { task, perms } = await taskForRequest(req, pool, id);
-    if (task.type === 'ppt') throw badRequest('PPT tasks use digital submissions');
+    if (!isPhysical(task.type)) throw badRequest('Only assignments and records are collected physically');
     if (!perms.viewRoster) throw forbidden();
     if (task.published_at) await ensureCollectionEntries(pool, task);
     const now = await dbNow(pool);
@@ -78,7 +78,7 @@ export async function collectionRoutes(app: FastifyInstance) {
 
     return tx(pool, async (c) => {
       const { task, perms } = await taskForRequest(req, c, id, true);
-      if (task.type === 'ppt') throw badRequest('PPT tasks use digital submissions');
+      if (!isPhysical(task.type)) throw badRequest('Only assignments and records are collected physically');
       if (!rule.allowed(perms)) {
         throw forbidden(body.action === 'confirm' || body.action === 'verify'
           ? 'Only a class representative assigned to this class and subject can record physical collection'

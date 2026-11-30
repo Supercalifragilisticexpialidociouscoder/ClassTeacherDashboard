@@ -20,7 +20,9 @@ import { audit, SYSTEM_ACTOR } from '../src/services/audit.js';
 import { processCutoffs } from '../src/services/jobs.js';
 import { createStorage } from '../src/storage/index.js';
 import { type Session, api, login, upload } from './lib/inject-client.js';
+import { CN01, CN02, OS01, type PracticalDef } from './lib/lab-practicals.js';
 import { makePdf } from './lib/sample-files.js';
+import { terminalShot } from './lib/terminal-shot.js';
 
 export const DEMO_PASSWORD = 'ClassFlow@2026';
 
@@ -49,6 +51,11 @@ async function shiftTask(pool: Pool, taskId: string, daysBack: number) {
   await q(`UPDATE allocation_versions SET created_at = created_at - ${i} WHERE task_id = $1`);
   await q(`UPDATE task_files SET added_at = added_at - ${i} WHERE task_id = $1`);
   await q(`UPDATE files SET created_at = created_at - ${i} WHERE task_id = $1`);
+  await q(`UPDATE lab_work SET started_at = started_at - ${i}, first_submitted_at = first_submitted_at - ${i}, last_submitted_at = last_submitted_at - ${i},
+            reviewed_at = reviewed_at - ${i}, updated_at = updated_at - ${i} WHERE task_id = $1`);
+  await q(`UPDATE lab_attempts a SET submitted_at = a.submitted_at - ${i}, reviewed_at = a.reviewed_at - ${i} FROM lab_work w WHERE w.id = a.lab_work_id AND w.task_id = $1`);
+  await q(`UPDATE lab_evidence SET added_at = added_at - ${i} WHERE task_id = $1`);
+  await q(`UPDATE lab_step_entries SET done_at = done_at - ${i}, verified_at = verified_at - ${i} WHERE task_id = $1`);
 }
 
 async function main() {
@@ -268,6 +275,79 @@ async function main() {
   await api(app, T.anitha, 'POST', `/api/tasks/${t7}/allocation/draft`, {});
   log('CSE-B seminar — draft allocation awaiting review');
 
+  // 8. Lab practicals (merged from LabTrack): steps with screenshot evidence, reviewed by the subject teacher.
+  const labPractical = async (teacher: Session, classSubjectId: string, def: PracticalDef, due: number, cutoff: number) => {
+    const id = await createTask(teacher, {
+      classSubjectId, type: 'lab', title: def.title, description: def.objective, instructions: def.instructions, maxMarks: 10,
+      deadline: days(due), finalCutoff: days(cutoff), latePolicy: 'percent_per_day', latePenaltyPercent: 10, latePenaltyCapPercent: 50,
+    });
+    const steps = (await api(app, teacher, 'PUT', `/api/tasks/${id}/lab-steps`, {
+      steps: def.steps.map(({ title, instructions, expectedOutput }) => ({ title, instructions, expectedOutput })),
+    })).steps as { id: string }[];
+    await api(app, teacher, 'POST', `/api/tasks/${id}/publish`);
+    return { id, steps, def };
+  };
+  type Lab = Awaited<ReturnType<typeof labPractical>>;
+  type Student = (typeof students.A)[number];
+  const doLab = async (lab: Lab, list: Student[], opts: { upto?: (i: number) => number; submit?: boolean; override?: Record<string, string[]> } = {}) => {
+    for (const [n, st] of list.entries()) {
+      const s = await as(st.email);
+      const user = st.roll.toLowerCase();
+      const lines = { ...lab.def.lines(user, students.A.indexOf(st)), ...opts.override };
+      const upto = opts.upto ? opts.upto(n) : lab.steps.length;
+      for (let i = 0; i < upto; i++) {
+        const key = lab.def.steps[i].key;
+        await upload(app, s, `/api/tasks/${lab.id}/lab/steps/${lab.steps[i].id}/evidence`, `${key}-terminal.png`, terminalShot(user, lines[key], lab.def.shotStyle));
+        await api(app, s, 'PUT', `/api/tasks/${lab.id}/lab/steps/${lab.steps[i].id}`, { done: true });
+      }
+      if (opts.submit) await api(app, s, 'POST', `/api/tasks/${lab.id}/lab/submit`);
+    }
+  };
+  const reviewLab = async (teacher: Session, lab: Lab, list: Student[], decision: 'approved' | 'returned', remarks: (i: number) => string, score?: (i: number) => number, unverified?: string) => {
+    const rows = (await api(app, teacher, 'GET', `/api/tasks/${lab.id}/lab`)).students as any[];
+    for (const [i, st] of list.entries()) {
+      const workId = rows.find((r) => r.enrollment_id === st.enrollmentId).work_id;
+      const verifiedStepIds = lab.steps.filter((_, k) => lab.def.steps[k].key !== unverified).map((x) => x.id);
+      await api(app, teacher, 'POST', `/api/lab-work/${workId}/review`, { decision, remarks: remarks(i), rawScore: score ? score(i) : null, verifiedStepIds });
+    }
+  };
+  const SA = students.A;
+  const demo = SA[5];
+
+  const os = await labPractical(T.suresh, A.os, OS01, 9, 11);
+  await doLab(os, [demo, ...SA.slice(6, 18), SA[18], SA[19]].slice(0, 13), { submit: true });
+  await doLab(os, [SA[18], SA[19]], { submit: true, override: { t5: ['$ rm notes.txt'] } });
+  await reviewLab(T.suresh, os, [demo, ...SA.slice(6, 18)], 'approved',
+    (i) => ['Neat, complete work. All outputs match the expected results.', 'Good. Keep the prompt visible in every screenshot as you did here.', 'All five steps verified.'][i % 3], (i) => [9, 8, 10, 7, 9, 8][i % 6]);
+  await reviewLab(T.suresh, os, [SA[18], SA[19]], 'returned',
+    () => 'Step 5: the screenshot does not show ls after rm, so I cannot confirm the file was deleted. Please redo step 5 and resubmit.', undefined, 't5');
+  await shiftTask(pool, os.id, 2);
+  await doLab(os, [...SA.slice(20, 28), SA[0], SA[44]], { submit: true });
+  await shiftTask(pool, os.id, 1);
+  await doLab(os, SA.slice(28, 34), { upto: (i) => 1 + (i % 4) });
+  const osMarked = [demo, ...SA.slice(6, 13)].map((s) => s.enrollmentId);
+  await api(app, T.suresh, 'POST', `/api/tasks/${os.id}/marks/review`, { enrollmentIds: osMarked });
+  await api(app, T.anitha, 'POST', `/api/tasks/${os.id}/marks/finalize`, { enrollmentIds: osMarked.slice(0, 4) });
+  log('OS Lab Practical 01 — 13 approved, 2 sent back, 10 waiting for review, 6 in progress');
+
+  const cn1 = await labPractical(T.anitha, A.cn, CN01, 10, 12);
+  await doLab(cn1, SA.slice(30, 36), { submit: true });
+  await doLab(cn1, [demo], { submit: true, override: { c7: ['$ arp -a', '', 'Interface: 192.168.10.25 --- 0x7', '  Internet Address      Physical Address      Type', '  192.168.10.255        ff-ff-ff-ff-ff-ff     static', '  224.0.0.22            01-00-5e-00-00-16     static'] } });
+  await reviewLab(T.anitha, cn1, SA.slice(30, 36), 'approved', () => 'Good systematic order of tests. Add a line on what you would check if only nslookup failed.', (i) => [8, 9, 7][i % 3]);
+  await reviewLab(T.anitha, cn1, [demo], 'returned',
+    () => 'Step 7: your ARP table has no entry for the gateway (192.168.10.1). Ping the gateway first, run arp -a again, and add your observation about DNS.', undefined, 'c7');
+  await shiftTask(pool, cn1.id, 1);
+  await doLab(cn1, SA.slice(36, 46), { submit: true });
+  await shiftTask(pool, cn1.id, 1);
+  await doLab(cn1, SA.slice(46, 51), { upto: (i) => 2 + i });
+  log('CN Lab Practical 01 — 6 approved, 1 sent back, 10 waiting for review, 5 in progress');
+
+  const cn2 = await labPractical(T.anitha, A.cn, CN02, 12, 14);
+  await doLab(cn2, SA.slice(51, 55), { submit: true });
+  await shiftTask(pool, cn2.id, 1);
+  await doLab(cn2, SA.slice(55, 58), { upto: (i) => 1 + i });
+  log('CN Lab Practical 02 — 4 waiting for review, 3 in progress');
+
   const counts = await many(pool, `SELECT (SELECT count(*) FROM tasks)::int AS tasks, (SELECT count(*) FROM files)::int AS files, (SELECT count(*) FROM notifications)::int AS notifications, (SELECT count(*) FROM audit_events)::int AS audit`);
   console.log('Done.', counts[0]);
   console.log(`\nSign in with any of these (password: ${DEMO_PASSWORD}):`);
@@ -277,7 +357,7 @@ async function main() {
   console.log('  suresh.reddy@classflow.local     subject teacher (CS504 lab, cannot finalize)');
   console.log(`  ${crMain.email}  student + CR of CSE-A (all subjects, may upload on behalf)`);
   console.log(`  ${crLab.email}  student + CR for CS504 lab records`);
-  console.log(`  ${students.A[5].email}  student in CSE-A`);
+  console.log(`  ${students.A[5].email}  student in CSE-A (lab practicals: one approved, one sent back, one to start)`);
   await app.close();
   await pool.end();
 }

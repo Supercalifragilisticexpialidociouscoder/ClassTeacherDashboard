@@ -3,9 +3,9 @@ import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useApi } from '../../api';
 import { useAuth } from '../../auth';
-import { TYPE_LABEL, WORK, dueText, dayKey, fmtLongDate, greeting, plural, shortDay, weekDays } from '../../format';
-import { Empty, ErrorState, Loading, Pill, Segment } from '../../ui';
-import { QueueCard, SpotCard, Stat, Tip, WeekStrip } from '../../ui/dash';
+import { TYPE_LABEL, WORK, dueText, dayKey, fmtLongDate, fmtShort, greeting, plural, shortDay, weekDays } from '../../format';
+import { Empty, ErrorState, Loading, Pill, Segment, type Tone } from '../../ui';
+import { SpotCard, Stat, Tip, WeekStrip } from '../../ui/dash';
 import { DONE, TODO, nextAction } from './work';
 
 type View = 'todo' | 'done' | 'all';
@@ -16,7 +16,6 @@ export function Todo() {
   const subject = params.get('subject');
   const [view, setView] = useState<View>('todo');
   const q = useApi<{ tasks: any[]; now: string }>('/tasks?as=student');
-  const marksQ = useApi<{ marks: any[] }>('/me/marks');
 
   if (q.isLoading) return <main className="page wide"><Loading /></main>;
   if (q.error) return <main className="page wide"><ErrorState error={q.error} retry={q.refetch} /></main>;
@@ -26,11 +25,11 @@ export function Todo() {
   const todo = all.filter((t) => TODO.includes(t.my.status)).sort(byDeadline);
   const done = all.filter((t) => DONE.includes(t.my.status));
   const missed = all.filter((t) => t.my.status === 'missing');
-  const late = done.filter((t) => t.my.status === 'late' || t.my.collection?.isLate).length;
+  const late = done.filter((t) => t.my.status === 'late' || t.my.collection?.isLate || t.my.lab?.isLate).length;
+  const fixes = todo.filter((t) => t.my.status === 'returned' || t.my.status === 'correction_required');
   const week = new Set(weekDays(now).map((d) => d.key));
   const dueThisWeek = todo.filter((t) => week.has(dayKey(new Date(t.effective_deadline))));
-  const marks = marksQ.data?.marks ?? [];
-  const avg = marks.length ? Math.round((marks.reduce((n, m) => n + Number(m.mark.finalScore) / Number(m.task.max_marks), 0) / marks.length) * 100) : null;
+  const feedback = feedbackOf(all).slice(0, 4);
   const first = (me?.user.full_name ?? '').split(' ')[0];
   const next = todo[0];
 
@@ -47,10 +46,7 @@ export function Todo() {
         <section className="hero-main">
           <div className="hero-head">
             <div><h1>{greeting(now)}, {first}</h1><p>{summary}</p></div>
-            <div className="actions">
-              <Link to="/marks" className="btn">My marks</Link>
-              {next && <Link to={`/task/${next.id}`} className="btn primary">Open next task</Link>}
-            </div>
+            {next && <div className="actions"><Link to={`/task/${next.id}`} className="btn primary">Open next task</Link></div>}
           </div>
           <div className="stats">
             <Stat tilt label="Still to do" value={todo.length} meter={[todo.length, Math.max(all.length, 1)]}
@@ -59,8 +55,9 @@ export function Todo() {
               pill={late ? { text: `${late} late`, tone: 'warn' } : { text: 'All on time', tone: 'ok' }} />
             <Stat label="Missed" value={missed.length} meter={[missed.length, Math.max(all.length, 1)]} dotColor="var(--bad)"
               pill={missed.length ? { text: 'Talk to your teacher', tone: 'bad' } : { text: 'None missed', tone: 'ok' }} />
-            <Stat label="Average mark" value={avg === null ? '—' : avg} suffix={avg === null ? undefined : '%'} meter={avg === null ? undefined : [avg, 100]} to="/marks"
-              pill={{ text: marks.length ? `${plural(marks.length, 'mark')} released` : 'No marks yet', tone: 'info' }} />
+            <Stat label="Needs changes" value={fixes.length} meter={[fixes.length, Math.max(all.length, 1)]} dotColor="var(--warn)"
+              to={fixes[0] ? `/task/${fixes[0].id}` : undefined}
+              pill={fixes.length ? { text: 'Your teacher left notes', tone: 'warn' } : { text: 'Nothing to fix', tone: 'ok' }} />
           </div>
         </section>
         <SpotCard tag="Next up" title={next ? next.title : 'Nothing to do right now'}
@@ -87,7 +84,7 @@ export function Todo() {
                       <div className="when">{d.day}<small>{d.time}</small></div>
                       <div className="item-main">
                         <div className="item-title">{t.title}</div>
-                        <div className="item-meta">{t.subject_code} · {TYPE_LABEL[t.type]}{action ? ` · ${action}` : ''}{t.my.mark ? ` · ${t.my.mark.finalScore}/${t.max_marks}` : ''}</div>
+                        <div className="item-meta">{t.subject_code} · {TYPE_LABEL[t.type]}{action ? ` · ${action}` : ''}</div>
                       </div>
                       <div className="item-side"><Pill tone={w.tone}>{w.label}</Pill><ChevronRight className="chevron" /></div>
                     </Link>
@@ -104,12 +101,43 @@ export function Todo() {
         </section>
 
         <aside className="section">
-          <div className="section-head"><h2>Latest marks</h2>{marks.length > 0 && <Link to="/marks" className="pill">See all</Link>}</div>
-          {marks.length === 0 ? <Empty title="No marks yet">You’ll get a notification when they’re released.</Empty>
-            : marks.slice(0, 4).map((m) => <QueueCard key={m.taskId} to={`/task/${m.taskId}`} title={m.task.title} meta={`${m.task.subject_code} · ${TYPE_LABEL[m.task.type]}`} done={Number(m.mark.finalScore)} total={Number(m.task.max_marks)} />)}
+          <div className="section-head"><h2>Teacher feedback</h2></div>
+          {feedback.length === 0 ? <Empty title="No feedback yet">Notes from your teachers and CR show up here.</Empty> : (
+            <ul className="list">
+              {feedback.map((f) => (
+                <li key={f.task.id}>
+                  <Link to={`/task/${f.task.id}`} className="item feedback">
+                    <div className="item-main">
+                      <div className="item-title">{f.task.title}</div>
+                      {f.text && <div className="quote">“{f.text}”</div>}
+                      <div className="item-meta">{f.task.subject_code} · {fmtShort(f.at)}</div>
+                    </div>
+                    <div className="item-side"><Pill tone={f.tone}>{f.label}</Pill></div>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
           {next && <Tip title={`Next deadline: ${shortDay(next.effective_deadline, now).day}`} text={`${next.subject_code} · ${next.title}`} />}
         </aside>
       </div>
     </main>
   );
+}
+
+/**
+ * What teachers and CRs said about the student's work, newest first: lab reviews, returned or
+ * accepted presentations, and record checks. Marks are never part of it.
+ */
+function feedbackOf(tasks: any[]) {
+  const out: { task: any; at: string; label: string; tone: Tone; text: string }[] = [];
+  for (const t of tasks) {
+    const { lab, submission: sub, collection: col } = t.my;
+    if (lab?.reviewedAt) out.push({ task: t, at: lab.reviewedAt, label: lab.status === 'approved' ? 'Approved' : lab.status === 'returned' ? 'Needs changes' : 'Resubmitted', tone: lab.status === 'approved' ? 'ok' : lab.status === 'returned' ? 'warn' : 'info', text: lab.remarks });
+    if (sub?.status === 'returned') out.push({ task: t, at: sub.lastSubmittedAt, label: 'Needs changes', tone: 'warn', text: sub.returnedReason ?? '' });
+    else if (sub?.acceptedAt) out.push({ task: t, at: sub.acceptedAt, label: 'Accepted', tone: 'ok', text: '' });
+    if (col?.status === 'correction_required') out.push({ task: t, at: col.collectedAt, label: 'Needs changes', tone: 'warn', text: col.correctionReason ?? '' });
+    else if (col?.status === 'verified' && col.checkedAt) out.push({ task: t, at: col.checkedAt, label: 'Checked', tone: 'ok', text: '' });
+  }
+  return out.filter((f) => f.at).sort((a, b) => +new Date(b.at) - +new Date(a.at));
 }

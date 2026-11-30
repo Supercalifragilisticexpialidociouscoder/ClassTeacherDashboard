@@ -5,7 +5,7 @@ import { useAuth } from '../../auth';
 import { classShort, fromInputValue, toInputValue } from '../../format';
 import { Button, ErrorState, Errors, Field, Loading, PageHead, Section, Segment, useToast } from '../../ui';
 
-type Type = 'ppt' | 'assignment' | 'record';
+type Type = 'ppt' | 'assignment' | 'record' | 'lab';
 const KINDS = ['pdf', 'pptx', 'ppt', 'docx', 'doc', 'png', 'jpg'];
 
 interface Form {
@@ -91,7 +91,7 @@ export function TaskEditor() {
       } else {
         const r = await api.post('/tasks', { ...body, classSubjectId: f.classSubjectId, type: f.type });
         toast.ok('Draft saved. Students can’t see it until you publish.');
-        navigate(`/manage/${r.id}`);
+        navigate(`/manage/${r.id}${f.type === 'lab' ? '/steps' : ''}`);
       }
     } catch (err) {
       setError(err);
@@ -105,6 +105,7 @@ export function TaskEditor() {
     ['assignment', 'Assignment', 'Question paper; students hand in on paper'],
     ['record', 'Record', 'Lab/observation record; the CR collects and checks'],
     ['ppt', 'Presentation', 'Topics are assigned; students upload slides'],
+    ['lab', 'Lab practical', 'Steps with screenshots; you verify each one'],
   ];
 
   return (
@@ -132,10 +133,10 @@ export function TaskEditor() {
         )}
 
         <Section title="Details" body>
-          <Field label="Title">{(fid) => <input id={fid} className="input" value={f.title} onChange={(e) => set({ title: e.target.value })} maxLength={200} placeholder={f.type === 'ppt' ? 'e.g. Seminar on network protocols' : 'e.g. Assignment 2: Normalisation'} />}</Field>
+          <Field label="Title">{(fid) => <input id={fid} className="input" value={f.title} onChange={(e) => set({ title: e.target.value })} maxLength={200} placeholder={f.type === 'ppt' ? 'e.g. Seminar on network protocols' : f.type === 'lab' ? 'e.g. Operating Systems Lab — Practical 02' : 'e.g. Assignment 2: Normalisation'} />}</Field>
           <Field label="Instructions for students">{(fid) => <textarea id={fid} className="textarea" value={f.description} onChange={(e) => set({ description: e.target.value })} maxLength={5000} />}</Field>
           <div className="grid-2">
-            <Field label="Marks out of">{(fid) => <input id={fid} className="input" type="number" min={1} max={1000} value={f.maxMarks} onChange={(e) => set({ maxMarks: e.target.value })} />}</Field>
+            <Field label="Marks out of" hint="Only teachers see marks.">{(fid) => <input id={fid} className="input" type="number" min={1} max={1000} value={f.maxMarks} onChange={(e) => set({ maxMarks: e.target.value })} />}</Field>
             <Field label="Due" hint={published ? 'Use “Extend deadline” on the task to change it.' : undefined}>{(fid) => <input id={fid} className="input" type="datetime-local" value={f.deadline} disabled={published} onChange={(e) => set({ deadline: e.target.value })} />}</Field>
           </div>
         </Section>
@@ -160,6 +161,8 @@ export function TaskEditor() {
             )}
           </fieldset>
         </Section>
+
+        {f.type === 'lab' && !id && <div className="note">Next you’ll add the steps — what to do and the output to expect. Students attach a screenshot to each step and you verify them.</div>}
 
         {f.type === 'ppt' && (
           <Section title="Presentation" body>

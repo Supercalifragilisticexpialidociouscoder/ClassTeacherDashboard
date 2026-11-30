@@ -49,7 +49,7 @@ export function ClassSettings() {
               <li key={r.id} className="item">
                 <div className="item-main">
                   <div className="item-title">{r.name}</div>
-                  <div className="item-meta">{r.subject_code ?? 'All subjects'}{r.can_upload_on_behalf ? ' · can upload for groups' : ''}{r.can_finalize_marks ? ' · can finalise marks' : ''}{!r.role_granted ? ' · CR role removed' : ''}</div>
+                  <div className="item-meta">{r.subject_code ?? 'All subjects'}{r.can_upload_on_behalf ? ' · can upload for groups' : ''}{!r.role_granted ? ' · CR role removed' : ''}</div>
                 </div>
                 <button className="icon-btn" aria-label={`Remove ${r.name}`} onClick={() => setRemoving({ label: `Remove ${r.name} as CR${r.subject_code ? ` for ${r.subject_code}` : ''}?`, run: () => removeCr.mutate(r.id, { onSuccess: () => toast.ok('Removed'), onError: toast.error }) })}><X /></button>
               </li>
@@ -58,7 +58,7 @@ export function ClassSettings() {
         )}
       </Section>
       {assign && <AssignTeacher classId={id} subject={assign} candidates={d.teacherCandidates} canSetFinalize={d.canSetFinalize} onClose={() => setAssign(null)} />}
-      {addCr && <AddCr classId={id} subjects={d.subjects} candidates={d.crCandidates} canSetFinalize={d.canSetFinalize} onClose={() => setAddCr(false)} />}
+      {addCr && <AddCr classId={id} subjects={d.subjects} candidates={d.crCandidates} onClose={() => setAddCr(false)} />}
       <Confirm open={!!removing} onClose={() => setRemoving(null)} title={removing?.label ?? ''} confirm="Remove" danger text="Work they already recorded stays."
         onConfirm={() => { removing?.run(); setRemoving(null); }} />
     </main>
@@ -85,13 +85,12 @@ function AssignTeacher({ classId, subject, candidates, canSetFinalize, onClose }
   );
 }
 
-function AddCr({ classId, subjects, candidates, canSetFinalize, onClose }: { classId: string; subjects: any[]; candidates: any[]; canSetFinalize: boolean; onClose: () => void }) {
+function AddCr({ classId, subjects, candidates, onClose }: { classId: string; subjects: any[]; candidates: any[]; onClose: () => void }) {
   const toast = useToast();
   const [userId, setUserId] = useState('');
   const [subject, setSubject] = useState('');
   const [upload, setUpload] = useState(false);
-  const [finalize, setFinalize] = useState(false);
-  const save = useAction(() => api.post(`/classes/${classId}/crs`, { userId, classSubjectId: subject || null, canUploadOnBehalf: upload, canFinalizeMarks: finalize }), [`/classes/${classId}`]);
+  const save = useAction(() => api.post(`/classes/${classId}/crs`, { userId, classSubjectId: subject || null, canUploadOnBehalf: upload }), [`/classes/${classId}`]);
   const chosen = candidates.find((c) => c.id === userId);
   return (
     <Dialog open onClose={onClose} title="Add a class representative" footer={<><button className="btn" onClick={onClose}>Cancel</button>
@@ -111,7 +110,7 @@ function AddCr({ classId, subjects, candidates, canSetFinalize, onClose }: { cla
         </select>
       )}</Field>
       <label className="check"><input type="checkbox" checked={upload} onChange={(e) => setUpload(e.target.checked)} /> Can upload presentations for a group</label>
-      {canSetFinalize && <label className="check"><input type="checkbox" checked={finalize} onChange={(e) => setFinalize(e.target.checked)} /> Can finalise marks (rare)</label>}
+      <p className="small muted">CRs are students, so they never see marks.</p>
     </Dialog>
   );
 }

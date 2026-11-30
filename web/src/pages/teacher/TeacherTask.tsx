@@ -6,6 +6,8 @@ import { TASK_STATUS, TYPE_LABEL, className } from '../../format';
 import { ErrorState, Loading, PageHead, Pill } from '../../ui';
 import { GroupStatus } from '../cr/GroupStatus';
 import { Register } from '../cr/Register';
+import { LabStepsStep } from './LabSteps';
+import { LabSubmissions } from './LabSubmissions';
 import { MarksStep } from './MarksStep';
 import { SetupStep } from './SetupStep';
 import { TopicsStep } from './TopicsStep';
@@ -20,15 +22,17 @@ export function TeacherTask() {
   const t = d.task;
   const p = d.perms;
   const ppt = t.type === 'ppt';
+  const lab = t.type === 'lab';
   const published = t.status !== 'draft';
 
   const steps = [
     { key: 'setup', label: 'Set up', done: published },
     ...(ppt ? [{ key: 'topics', label: 'Topics', done: d.allocationPublished }] : []),
-    { key: 'work', label: ppt ? 'Uploads' : t.type === 'record' ? 'Hand-ins & checks' : 'Hand-ins', done: t.status === 'closed' },
+    ...(lab ? [{ key: 'steps', label: 'Steps', done: d.steps.length > 0 }] : []),
+    { key: 'work', label: ppt ? 'Uploads' : lab ? 'Submissions' : t.type === 'record' ? 'Hand-ins & checks' : 'Hand-ins', done: t.status === 'closed' },
     ...(p.viewMarks ? [{ key: 'marks', label: 'Marks', done: false }] : []),
   ];
-  const next = !published ? 'setup' : ppt && !d.allocationPublished ? 'topics' : t.status === 'closed' && p.viewMarks ? 'marks' : 'work';
+  const next = lab && !d.steps.length ? 'steps' : !published ? 'setup' : ppt && !d.allocationPublished ? 'topics' : t.status === 'closed' && p.viewMarks ? 'marks' : 'work';
   const active = steps.some((s) => s.key === step) ? step! : next;
   const home = has('subject_teacher') ? (has('student') ? '/teaching' : '/') : has('class_teacher') ? '/class' : '/admin';
   const st = TASK_STATUS[t.status];
@@ -50,9 +54,10 @@ export function TeacherTask() {
 
       {active === 'setup' && <SetupStep detail={d} />}
       {active === 'topics' && <TopicsStep detail={d} />}
+      {active === 'steps' && <LabStepsStep detail={d} />}
       {active === 'work' && (!published ? <div className="note">Publish the task first. Students can’t see it yet.</div>
         : ppt ? (d.allocationPublished ? <GroupStatus task={t} canManage={p.manage} canUploadForGroup={false} /> : <div className="note">Assign topics first.</div>)
-          : <Register taskId={id} type={t.type} />)}
+          : lab ? <LabSubmissions detail={d} /> : <Register taskId={id} type={t.type} />)}
       {active === 'marks' && <MarksStep detail={d} />}
     </main>
   );

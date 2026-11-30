@@ -1,4 +1,4 @@
-import { ChevronLeft, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { Component, createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { type ApiError, uploadFile } from '../api';
@@ -217,6 +217,42 @@ export function UploadButton({ url, accept, label, primary, maxMb, onDone, block
       {progress !== null && <div className="upload-bar"><span style={{ width: `${Math.round(progress * 100)}%` }} /></div>}
       {error ? <div style={{ marginTop: 10 }}><Errors error={error} /></div> : null}
     </div>
+  );
+}
+
+// ---------------------------------------------------------------- image viewer
+/** Full-size screenshot viewer with previous/next (arrow keys work too). */
+export function Lightbox({ images, index, onClose }: { images: { src: string; caption: string }[]; index: number | null; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [i, setI] = useState(index ?? 0);
+  useEffect(() => { if (index !== null) setI(index); }, [index]);
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (index !== null && !d.open) d.showModal();
+    if (index === null && d.open) d.close();
+  }, [index]);
+  const n = images.length;
+  const go = (step: number) => setI((x) => (x + step + n) % n);
+  const img = images[i];
+  return (
+    <dialog ref={ref} className="lightbox" onClose={onClose} onCancel={(e) => { e.preventDefault(); onClose(); }} aria-label="Screenshot"
+      onKeyDown={(e) => { if (e.key === 'ArrowRight' && n > 1) go(1); if (e.key === 'ArrowLeft' && n > 1) go(-1); }}
+      onClick={(e) => { if (e.target === ref.current) onClose(); }}>
+      {index !== null && img && (
+        <>
+          <div className="lb-bar">
+            <span>{img.caption}{n > 1 ? ` · ${i + 1} of ${n}` : ''}</span>
+            <span className="actions">
+              {n > 1 && <button className="icon-btn" onClick={() => go(-1)} aria-label="Previous screenshot"><ChevronLeft /></button>}
+              {n > 1 && <button className="icon-btn" onClick={() => go(1)} aria-label="Next screenshot"><ChevronRight /></button>}
+              <button className="icon-btn" onClick={onClose} aria-label="Close" autoFocus><X /></button>
+            </span>
+          </div>
+          <img src={img.src} alt={img.caption} />
+        </>
+      )}
+    </dialog>
   );
 }
 

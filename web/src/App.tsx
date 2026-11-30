@@ -13,12 +13,12 @@ const Account = page(() => import('./pages/Account'), 'Account');
 const Notifications = page(() => import('./pages/Notifications'), 'Notifications');
 const Todo = page(() => import('./pages/student/Todo'), 'Todo');
 const StudentTask = page(() => import('./pages/student/StudentTask'), 'StudentTask');
-const Marks = page(() => import('./pages/student/Marks'), 'Marks');
 const CollectList = page(() => import('./pages/cr/CollectList'), 'CollectList');
 const CollectTask = page(() => import('./pages/cr/CollectTask'), 'CollectTask');
 const TeacherHome = page(() => import('./pages/teacher/TeacherHome'), 'TeacherHome');
 const TaskEditor = page(() => import('./pages/teacher/TaskEditor'), 'TaskEditor');
 const TeacherTask = page(() => import('./pages/teacher/TeacherTask'), 'TeacherTask');
+const LabReview = page(() => import('./pages/teacher/LabReview'), 'LabReview');
 const Reports = page(() => import('./pages/teacher/Reports'), 'Reports');
 const ClassHome = page(() => import('./pages/classteacher/ClassHome'), 'ClassHome');
 const ClassSettings = page(() => import('./pages/classteacher/ClassSettings'), 'ClassSettings');
@@ -71,12 +71,12 @@ export function App() {
         <Route path="notifications" element={<Notifications />} />
         <Route path="tasks/:id" element={<TaskRedirect />} />
         <Route path="task/:id" element={<Only roles={['student']}><StudentTask /></Only>} />
-        <Route path="marks" element={<Only roles={['student']}><Marks /></Only>} />
         <Route path="collect" element={<Only roles={['cr']}><CollectList /></Only>} />
         <Route path="collect/:id" element={<Only roles={['cr']}><CollectTask /></Only>} />
         <Route path="teaching" element={<Only roles={['subject_teacher']}><TeacherHome /></Only>} />
         <Route path="manage/new" element={<Only roles={['subject_teacher']}><TaskEditor /></Only>} />
         <Route path="manage/:id/edit" element={<Only roles={['subject_teacher']}><TaskEditor /></Only>} />
+        <Route path="manage/:id/lab/:workId" element={<Only roles={['subject_teacher', 'class_teacher']}><LabReview /></Only>} />
         <Route path="manage/:id/:step?" element={<Only roles={['subject_teacher', 'class_teacher', 'admin']}><TeacherTask /></Only>} />
         <Route path="reports" element={<Only roles={['subject_teacher', 'class_teacher', 'admin', 'cr']}><Reports /></Only>} />
         <Route path="class" element={<Only roles={['class_teacher', 'admin']}><ClassHome /></Only>} />

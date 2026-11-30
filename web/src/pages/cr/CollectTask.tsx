@@ -19,14 +19,14 @@ export function CollectTask() {
     <main className="page">
       <PageHead back={{ to: '/collect', label: 'Collect' }} title={t.title}
         sub={`${t.subject_code} · ${TYPE_LABEL[t.type]} · ${closed ? `Closed ${fmtShort(t.final_cutoff)}` : dueText(t.effective_deadline, q.data.now)}`}
-        actions={t.status === 'published' && (
+        actions={t.status === 'published' && t.type !== 'lab' && (
           <Button className="small" busy={remind.isPending} onClick={() => remind.mutate(undefined, {
             onSuccess: (r: any) => toast.ok(r.sent ? `Reminded ${r.sent} student(s)` : 'Everyone pending was already reminded today'), onError: toast.error,
           })}>Remind pending</Button>
         )} />
-      {t.type === 'ppt'
-        ? <GroupStatus task={t} canManage={false} canUploadForGroup={perms.submitOnBehalf} />
-        : <Register taskId={id} type={t.type} />}
+      {t.type === 'ppt' ? <GroupStatus task={t} canManage={false} canUploadForGroup={perms.submitOnBehalf} />
+        : t.type === 'lab' ? <div className="note">Lab practicals are submitted by each student and reviewed by the teacher. There’s nothing to collect.</div>
+          : <Register taskId={id} type={t.type} />}
     </main>
   );
 }

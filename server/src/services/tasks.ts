@@ -13,7 +13,7 @@ export interface TaskRow {
   id: string;
   class_subject_id: string;
   class_id: string;
-  type: 'ppt' | 'assignment' | 'record';
+  type: 'ppt' | 'assignment' | 'record' | 'lab';
   title: string;
   description: string;
   instructions: string;
@@ -89,6 +89,8 @@ export async function taskForRequest(req: FastifyRequest, q: Queryable, id: stri
 }
 
 export const roleForManage = (s: Scope) => actingRole(s, ['subject_teacher']);
+
+export const TYPE_NAME: Record<TaskRow['type'], string> = { ppt: 'PPT presentation', assignment: 'Assignment', record: 'Observation record', lab: 'Lab practical' };
 
 export async function allocationPublished(q: Queryable, taskId: string): Promise<boolean> {
   return !!(await one(q, 'SELECT 1 FROM allocation_versions WHERE task_id = $1 LIMIT 1', [taskId]));
@@ -248,7 +250,7 @@ export async function updateTask(c: Client, actor: Actor, task: TaskRow, input: 
 // ---------------------------------------------------------------------------
 
 export async function ensureCollectionEntries(c: Queryable, task: Pick<TaskRow, 'id' | 'class_id' | 'type'>) {
-  if (task.type === 'ppt') return;
+  if (task.type !== 'assignment' && task.type !== 'record') return;
   await c.query(
     `INSERT INTO collection_entries (task_id, enrollment_id)
      SELECT $1, e.id FROM enrollments e WHERE e.class_id = $2 AND e.status = 'active'
@@ -264,6 +266,9 @@ export async function publishTask(c: Client, actor: Actor, task: TaskRow) {
   if (task.type === 'ppt') {
     const topics = await one(c, 'SELECT count(*)::int AS n FROM ppt_topics WHERE task_id = $1 AND is_active', [task.id]);
     if (!topics?.n) throw badRequest('Add at least one topic before publishing a PPT task');
+  } else if (task.type === 'lab') {
+    const steps = await one(c, 'SELECT count(*)::int AS n FROM lab_steps WHERE task_id = $1 AND is_active', [task.id]);
+    if (!steps?.n) throw badRequest('Add at least one step before publishing a lab practical');
   } else {
     const paper = await one(c, `SELECT 1 FROM task_files WHERE task_id = $1 AND is_current AND kind IN ('question_paper','instructions')`, [task.id]);
     if (!paper) throw badRequest('Upload the question paper or instruction PDF before publishing');
@@ -272,7 +277,7 @@ export async function publishTask(c: Client, actor: Actor, task: TaskRow) {
   await ensureCollectionEntries(c, task);
   await audit(c, actor, { action: 'task.published', entityType: 'task', entityId: task.id, classId: task.class_id, taskId: task.id, summary: `Published ${task.type} task "${task.title}"` });
   const recipients = [...(await studentUserIdsOfClass(c, task.class_id)), ...(await crUserIdsFor(c, task.class_id, task.class_subject_id))];
-  const typeLabel = task.type === 'ppt' ? 'PPT presentation' : task.type === 'assignment' ? 'Assignment' : 'Observation record';
+  const typeLabel = TYPE_NAME[task.type];
   await notify(c, recipients, {
     type: 'task_published', taskId: task.id, link: `/tasks/${task.id}`, dedupeKey: `task-published:${task.id}`,
     title: `New ${typeLabel}: ${task.title}`, body: `${task.subject_code} · due ${new Date(task.effective_deadline).toISOString()}`,
@@ -359,15 +364,22 @@ async function reevaluateLateness(c: Client, task: TaskRow, actor: Actor, shiftS
   const cols = await c.query(
     `UPDATE collection_entries SET late_seconds = GREATEST(0, late_seconds - $2), is_late = late_seconds - $2 > 0, updated_at = now()
       WHERE task_id = $1 AND is_late RETURNING is_late`, [task.id, shiftSeconds]);
-  result.noLongerLate = [...subs.rows, ...cols.rows].filter((r) => !r.is_late).length;
+  await c.query(
+    `UPDATE lab_attempts a SET late_seconds = GREATEST(0, a.late_seconds - $2), is_late = a.late_seconds - $2 > 0
+       FROM lab_work w WHERE w.id = a.lab_work_id AND w.task_id = $1 AND a.is_late`, [task.id, shiftSeconds]);
+  const labs = await c.query(
+    `UPDATE lab_work SET late_seconds = GREATEST(0, late_seconds - $2), is_late = late_seconds - $2 > 0, updated_at = now()
+      WHERE task_id = $1 AND is_late RETURNING is_late`, [task.id, shiftSeconds]);
+  result.noLongerLate = [...subs.rows, ...cols.rows, ...labs.rows].filter((r) => !r.is_late).length;
 
   const marks = await many(c, `
     SELECT m.id, m.status, m.raw_score, m.final_score, m.penalty_percent, m.feedback,
-           ${task.type === 'ppt' ? 'coalesce(sb.late_seconds, 0)' : 'coalesce(ce.late_seconds, 0)'} AS late_seconds
+           ${task.type === 'ppt' ? 'coalesce(sb.late_seconds, 0)' : task.type === 'lab' ? 'coalesce(lw.late_seconds, 0)' : 'coalesce(ce.late_seconds, 0)'} AS late_seconds
       FROM marks m
       LEFT JOIN group_members gm ON gm.task_id = m.task_id AND gm.enrollment_id = m.enrollment_id AND gm.left_at IS NULL
       LEFT JOIN submissions sb ON sb.group_id = gm.group_id
       LEFT JOIN collection_entries ce ON ce.task_id = m.task_id AND ce.enrollment_id = m.enrollment_id
+      LEFT JOIN lab_work lw ON lw.task_id = m.task_id AND lw.enrollment_id = m.enrollment_id
      WHERE m.task_id = $1 AND m.raw_score IS NOT NULL FOR UPDATE OF m`, [task.id]);
   for (const m of marks) {
     const penalty = penaltyForLateSeconds(task, Number(m.late_seconds));

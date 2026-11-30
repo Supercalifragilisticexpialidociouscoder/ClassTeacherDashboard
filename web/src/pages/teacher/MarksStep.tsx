@@ -51,7 +51,7 @@ export function MarksStep({ detail }: { detail: any }) {
     <div className="stack">
       <div className="note">
         {p.grade ? 'Enter marks and save. Then mark them reviewed, and ' : 'Marks are entered by the subject teacher. '}
-        {p.finalize ? 'finalise them to release them to students.' : 'the class teacher finalises them.'}
+        {p.finalize ? 'finalise them.' : 'the class teacher finalises them.'} Marks are visible to teachers only — students never see them.
         {t.late_policy !== 'no_penalty' && ' Late deductions are applied automatically.'}
       </div>
 
@@ -86,7 +86,7 @@ export function MarksStep({ detail }: { detail: any }) {
                         {pen > 0 ? ` · −${pen}% late` : ''}{r.is_proposed_zero ? ' · nothing handed in, 0 suggested' : ''}
                         {!r.gradable && editable ? ' · only 0 allowed' : ''}
                       </div>
-                      {editable && <button className="btn quiet small" style={{ paddingLeft: 0, minHeight: 30 }} onClick={() => setOpenFeedback(openFeedback === r.enrollment_id ? null : r.enrollment_id)}>{v.feedback ? 'Edit feedback' : 'Add feedback'}</button>}
+                      {editable && <button className="btn quiet small" style={{ paddingLeft: 0, minHeight: 30 }} onClick={() => setOpenFeedback(openFeedback === r.enrollment_id ? null : r.enrollment_id)}>{v.feedback ? 'Edit note' : 'Add note'}</button>}
                     </div>
                     <div className="item-side stack-sm">
                       {editable ? (
@@ -102,7 +102,7 @@ export function MarksStep({ detail }: { detail: any }) {
                   </div>
                   {openFeedback === r.enrollment_id && editable && (
                     <div style={{ padding: '8px 0 4px' }}>
-                      <textarea className="textarea" style={{ minHeight: 64 }} placeholder="Feedback for the student" value={v.feedback} aria-label={`Feedback for ${r.student_name}`}
+                      <textarea className="textarea" style={{ minHeight: 64 }} placeholder="Note for teachers (students don’t see marks or this note)" value={v.feedback} aria-label={`Note for ${r.student_name}`}
                         onChange={(e) => setEdits({ ...edits, [r.enrollment_id]: { ...v, feedback: e.target.value } })} />
                     </div>
                   )}

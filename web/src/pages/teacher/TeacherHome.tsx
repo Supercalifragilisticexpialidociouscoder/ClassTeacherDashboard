@@ -11,6 +11,10 @@ type View = 'open' | 'week' | 'draft' | 'all';
 
 /** Work received vs expected for one task, in the unit teachers think in. */
 export function progress(t: any) {
+  if (t.type === 'lab') {
+    const received = t.lab_received ?? 0;
+    return { received, total: t.student_count, text: `${received}/${t.student_count} submitted${t.lab_awaiting ? ` · ${t.lab_awaiting} to review` : ''}` };
+  }
   const physical = t.type !== 'ppt';
   const received = physical ? t.collected ?? 0 : t.groups_submitted ?? 0;
   const total = physical ? t.student_count : t.groups_total;
@@ -43,9 +47,11 @@ export function TeacherHome() {
   const attention: { to: string; title: string; meta: string }[] = [];
   for (const t of tasks) {
     if (t.type === 'ppt' && t.status === 'published' && !t.allocation_published) attention.push({ to: `/manage/${t.id}/topics`, title: t.title, meta: 'Assign topics to students' });
-    if ((t.to_grade ?? 0) > 0) attention.push({ to: `/manage/${t.id}/marks`, title: t.title, meta: `${plural(t.to_grade, 'student')} to mark` });
+    if (t.type === 'lab' && t.status === 'draft' && !t.lab_steps) attention.push({ to: `/manage/${t.id}/steps`, title: t.title, meta: 'Add the steps' });
+    else if (t.type === 'lab' && (t.lab_awaiting ?? 0) > 0) attention.push({ to: `/manage/${t.id}/work`, title: t.title, meta: `${plural(t.lab_awaiting, 'practical')} to review` });
+    else if ((t.to_grade ?? 0) > 0) attention.push({ to: `/manage/${t.id}/marks`, title: t.title, meta: `${plural(t.to_grade, 'student')} to mark` });
     if ((t.marks_reviewed ?? 0) > 0 && (me?.scopes.teaching.find((s) => s.classSubjectId === t.class_subject_id)?.canFinalize ?? false)) attention.push({ to: `/manage/${t.id}/marks`, title: t.title, meta: `${plural(t.marks_reviewed, 'mark')} ready to finalise` });
-    if (t.status === 'draft') attention.push({ to: `/manage/${t.id}`, title: t.title, meta: 'Draft — publish when ready' });
+    if (t.status === 'draft' && !(t.type === 'lab' && !t.lab_steps)) attention.push({ to: `/manage/${t.id}`, title: t.title, meta: 'Draft — publish when ready' });
   }
 
   const shown = (view === 'open' ? open : view === 'week' ? dueWeek : view === 'draft' ? drafts : tasks)

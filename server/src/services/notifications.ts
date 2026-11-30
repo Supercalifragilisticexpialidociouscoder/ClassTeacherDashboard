@@ -4,7 +4,8 @@ export interface NotificationInput {
   type:
     | 'task_published' | 'topic_allocated' | 'allocation_changed' | 'deadline_upcoming' | 'submission_missing'
     | 'deadline_extended' | 'collected' | 'submission_received' | 'submission_returned' | 'submission_accepted'
-    | 'marks_published' | 'cutoff_approaching' | 'final_non_submission' | 'reminder' | 'collection_summary' | 'task_cancelled';
+    | 'cutoff_approaching' | 'final_non_submission' | 'reminder' | 'collection_summary' | 'task_cancelled'
+    | 'lab_submitted' | 'lab_approved' | 'lab_returned';
   title: string;
   body?: string;
   link?: string;

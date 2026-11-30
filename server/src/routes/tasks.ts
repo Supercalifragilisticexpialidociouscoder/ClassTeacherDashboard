@@ -6,16 +6,17 @@ import { dbNow, many, one, tx } from '../db/pool.js';
 import { actorOf, parse, requireAuth } from '../http.js';
 import { badRequest, forbidden, notFound } from '../lib/errors.js';
 import { KNOWN_KINDS } from '../lib/fileType.js';
-import { OUTSTANDING, physicalStatus, pptStatus } from '../lib/status.js';
+import { LAB_COLS, LAB_JOIN, OUTSTANDING, TASK_TYPES, type TaskType, isPhysical, workStatus } from '../lib/status.js';
 import { audit } from '../services/audit.js';
 import { notify, studentUserIdsOfClass } from '../services/notifications.js';
 import { taskScopeSql } from '../services/scopes.js';
 import { getSettings } from '../services/settings.js';
 import { studentWork } from '../services/studentWork.js';
 import {
-  type TaskInput, allocationPublished, assertManage, cancelTask, createTask, extendDeadline, isUuid, listTopics,
+  TYPE_NAME, type TaskInput, allocationPublished, assertManage, cancelTask, createTask, extendDeadline, isUuid, listTopics,
   loadTask, publishTask, replaceTopics, roleForManage, taskForRequest, updateTask,
 } from '../services/tasks.js';
+import { listLabSteps } from '../services/lab.js';
 import { handleUpload, insertFileRow } from '../services/uploads.js';
 
 const isoDate = z.iso.datetime({ offset: true }).transform((s) => new Date(s));
@@ -49,11 +50,11 @@ const taskBody = z.object({
   }).optional(),
 });
 
-const createBody = taskBody.extend({ classSubjectId: z.uuid(), type: z.enum(['ppt', 'assignment', 'record']) });
+const createBody = taskBody.extend({ classSubjectId: z.uuid(), type: z.enum(TASK_TYPES as [TaskType, ...TaskType[]]) });
 const updateBody = taskBody.extend({ version: z.number().int().positive() });
 const listQuery = z.object({
   as: z.enum(ROLES as [Role, ...Role[]]).optional(),
-  type: z.enum(['ppt', 'assignment', 'record']).optional(),
+  type: z.enum(TASK_TYPES as [TaskType, ...TaskType[]]).optional(),
   status: z.enum(['draft', 'published', 'closed', 'cancelled']).optional(),
   classId: z.uuid().optional(),
   classSubjectId: z.uuid().optional(),
@@ -95,6 +96,11 @@ export async function taskRoutes(app: FastifyInstance) {
              (SELECT count(*) FROM collection_entries ce WHERE ce.task_id = t.id AND ce.status <> 'not_collected')::int AS collected,
              (SELECT count(*) FROM collection_entries ce WHERE ce.task_id = t.id AND ce.status = 'verified')::int AS verified,
              (SELECT count(*) FROM collection_entries ce WHERE ce.task_id = t.id AND ce.status = 'correction_required')::int AS corrections,
+             (SELECT count(*) FROM lab_work lw WHERE lw.task_id = t.id AND lw.status <> 'in_progress')::int AS lab_received,
+             (SELECT count(*) FROM lab_work lw WHERE lw.task_id = t.id AND lw.status = 'submitted')::int AS lab_awaiting,
+             (SELECT count(*) FROM lab_work lw WHERE lw.task_id = t.id AND lw.status = 'approved')::int AS lab_approved,
+             (SELECT count(*) FROM lab_work lw WHERE lw.task_id = t.id AND lw.status = 'returned')::int AS lab_returned,
+             (SELECT count(*) FROM lab_steps ls WHERE ls.task_id = t.id AND ls.is_active)::int AS lab_steps,
              (SELECT count(*) FROM marks m WHERE m.task_id = t.id AND m.status = 'draft' AND m.raw_score IS NOT NULL)::int AS marks_draft,
              (SELECT count(*) FROM marks m WHERE m.task_id = t.id AND m.status = 'reviewed')::int AS marks_reviewed,
              (SELECT count(*) FROM marks m WHERE m.task_id = t.id AND m.status = 'finalized')::int AS marks_finalized,
@@ -103,11 +109,14 @@ export async function taskRoutes(app: FastifyInstance) {
                 LEFT JOIN group_members gm ON gm.task_id = t.id AND gm.enrollment_id = e.id AND gm.left_at IS NULL
                 LEFT JOIN submissions sb ON sb.group_id = gm.group_id
                 LEFT JOIN collection_entries ce ON ce.task_id = t.id AND ce.enrollment_id = e.id
+                LEFT JOIN lab_work lw ON lw.task_id = t.id AND lw.enrollment_id = e.id
                 LEFT JOIN marks m ON m.task_id = t.id AND m.enrollment_id = e.id AND m.raw_score IS NOT NULL
-               WHERE e.class_id = cs.class_id AND e.status = 'active' AND m.id IS NULL
-                 AND CASE t.type WHEN 'ppt' THEN sb.status IN ('submitted', 'submitted_late', 'returned')
-                                 WHEN 'record' THEN ce.status = 'verified'
-                                 ELSE ce.status IN ('collected', 'verified') END)::int AS to_grade,
+               WHERE e.class_id = cs.class_id AND e.status = 'active'
+                 AND CASE t.type WHEN 'ppt' THEN m.id IS NULL AND sb.status IN ('submitted', 'submitted_late', 'returned')
+                                 WHEN 'record' THEN m.id IS NULL AND ce.status = 'verified'
+                                 -- Lab work waits on the teacher until it is reviewed (approving records the mark).
+                                 WHEN 'lab' THEN lw.status = 'submitted' OR (lw.status = 'approved' AND m.id IS NULL)
+                                 ELSE m.id IS NULL AND ce.status IN ('collected', 'verified') END)::int AS to_grade,
              (SELECT tf.file_id FROM task_files tf WHERE tf.task_id = t.id AND tf.is_current AND tf.kind IN ('question_paper', 'instructions')
                ORDER BY tf.kind LIMIT 1) AS paper_file_id
         FROM tasks t
@@ -134,7 +143,10 @@ export async function taskRoutes(app: FastifyInstance) {
         if (!r.perms.viewRoster) {
           for (const k of ['groups_submitted', 'collected', 'verified', 'corrections', 'marks_draft', 'marks_reviewed', 'marks_finalized']) delete (base as any)[k];
         }
-        if (!r.perms.viewMarks) for (const k of ['marks_draft', 'marks_reviewed', 'marks_finalized', 'to_grade']) delete (base as any)[k];
+        // Lab progress is between the student and the teacher; CRs have no role in it.
+        if (!r.perms.review) for (const k of ['lab_received', 'lab_awaiting', 'lab_approved', 'lab_returned']) delete (base as any)[k];
+        // Marks — including how many a task is out of — are for teachers only.
+        if (!r.perms.viewMarks) for (const k of ['max_marks', 'marks_draft', 'marks_reviewed', 'marks_finalized', 'to_grade']) delete (base as any)[k];
         return base;
       }),
     };
@@ -153,17 +165,18 @@ export async function taskRoutes(app: FastifyInstance) {
     const { id } = req.params as { id: string };
     const { task, perms } = await taskForRequest(req, pool, id);
     const now = await dbNow(pool);
-    const [files, deadlineChanges, topics, published] = await Promise.all([
+    const [files, deadlineChanges, topics, published, steps] = await Promise.all([
       many(pool, `SELECT tf.id, tf.kind, tf.title, tf.added_at, f.id AS file_id, f.safe_name, f.size_bytes, f.detected_type
                     FROM task_files tf JOIN files f ON f.id = tf.file_id WHERE tf.task_id = $1 AND tf.is_current ORDER BY tf.kind, tf.added_at`, [id]),
       many(pool, `SELECT dc.*, u.full_name AS changed_by_name FROM deadline_changes dc JOIN users u ON u.id = dc.changed_by
                    WHERE dc.task_id = $1 ORDER BY dc.changed_at`, [id]),
       task.type === 'ppt' ? listTopics(pool, id) : Promise.resolve([]),
       task.type === 'ppt' ? allocationPublished(pool, id) : Promise.resolve(false),
+      task.type === 'lab' ? listLabSteps(pool, id) : Promise.resolve([]),
     ]);
     const my = perms.studentEnrollmentId ? (await studentWork(pool, [perms.studentEnrollmentId], now, [id]))[0] ?? null : null;
     // Who to hand physical work to: the CRs covering this class and subject (names only).
-    const crs = task.type !== 'ppt' && task.published_at
+    const crs = isPhysical(task.type) && task.published_at
       ? (await many(pool, `SELECT DISTINCT u.full_name FROM cr_assignments a JOIN users u ON u.id = a.user_id
                              JOIN user_roles r ON r.user_id = a.user_id AND r.role = 'cr'
                             WHERE a.class_id = $1 AND (a.class_subject_id IS NULL OR a.class_subject_id = $2) ORDER BY u.full_name`,
@@ -171,12 +184,13 @@ export async function taskRoutes(app: FastifyInstance) {
       : [];
     return {
       now,
-      task: { ...task, created_by: undefined },
+      task: { ...task, created_by: undefined, max_marks: perms.viewMarks ? task.max_marks : undefined },
       perms,
       files,
       deadlineChanges: deadlineChanges.map((d) => ({ ...d, changed_by: undefined })),
       topics: perms.viewRoster || published || task.selection_mode !== 'auto' ? topics : [],
       allocationPublished: published,
+      steps,
       my,
       crs,
     };
@@ -328,15 +342,16 @@ export async function taskRoutes(app: FastifyInstance) {
     if (task.status !== 'published') throw badRequest('Reminders can only be sent for open tasks');
     const now = await dbNow(pool);
     const rows = await many(pool, `
-      SELECT e.id AS enrollment_id, e.student_id, sb.status AS submission_status, ce.status AS collection_status
+      SELECT e.id AS enrollment_id, e.student_id, sb.status AS submission_status, ce.status AS collection_status, ${LAB_COLS}
         FROM enrollments e
         LEFT JOIN group_members gm ON gm.task_id = $1 AND gm.enrollment_id = e.id AND gm.left_at IS NULL
         LEFT JOIN submissions sb ON sb.group_id = gm.group_id
         LEFT JOIN collection_entries ce ON ce.task_id = $1 AND ce.enrollment_id = e.id
+        ${LAB_JOIN('$1', 'e.id')}
        WHERE e.class_id = $2 AND e.status = 'active'`, [id, task.class_id]);
     const targets = rows.filter((r) => {
       if (body.enrollmentIds && !body.enrollmentIds.includes(r.enrollment_id)) return false;
-      const s = task.type === 'ppt' ? pptStatus(task, r.submission_status, now) : physicalStatus(task, r.collection_status, now);
+      const s = workStatus({ ...r, type: task.type, effective_deadline: task.effective_deadline, final_cutoff: task.final_cutoff }, now);
       return OUTSTANDING.includes(s) && s !== 'awaiting_allocation';
     });
     const day = now.toISOString().slice(0, 10);
@@ -346,7 +361,7 @@ export async function taskRoutes(app: FastifyInstance) {
       for (const t of targets) {
         sent += await notify(c, [t.student_id], {
           type: 'reminder', taskId: id, link: `/tasks/${id}`, dedupeKey: `reminder:${id}:${day}`,
-          title: `Reminder: ${task.title}`, body: body.message || `Your ${task.type === 'ppt' ? 'presentation' : task.type} for ${task.subject_code} is still outstanding.`,
+          title: `Reminder: ${task.title}`, body: body.message || `Your ${TYPE_NAME[task.type].toLowerCase()} for ${task.subject_code} is still outstanding.`,
         });
       }
       await audit(c, actorOf(req, role), { action: 'task.reminders_sent', entityType: 'task', entityId: id, classId: task.class_id, taskId: id, summary: `Sent ${sent} reminder(s) (${targets.length - sent} already reminded today)` });

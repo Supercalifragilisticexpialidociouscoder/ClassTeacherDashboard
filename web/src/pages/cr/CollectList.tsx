@@ -2,7 +2,7 @@ import { ChevronRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useApi } from '../../api';
 import { useAuth } from '../../auth';
-import { TYPE_LABEL, classShort, dueText, plural, shortDay } from '../../format';
+import { TYPE_LABEL, classShort, dueText, isPhysical, plural, shortDay } from '../../format';
 import { Empty, ErrorState, Loading, Section } from '../../ui';
 import { SpotCard, Stat } from '../../ui/dash';
 
@@ -13,9 +13,10 @@ export function CollectList() {
   if (q.isLoading) return <main className="page wide"><Loading /></main>;
   if (q.error) return <main className="page wide"><ErrorState error={q.error} retry={q.refetch} /></main>;
   const now = q.data!.now;
-  const live = q.data!.tasks.filter((t) => t.status === 'published' || t.status === 'closed');
+  // Lab practicals are between each student and the teacher; CRs only handle hand-ins and presentations.
+  const live = q.data!.tasks.filter((t) => (t.status === 'published' || t.status === 'closed') && t.type !== 'lab');
   const byDue = (a: any, b: any) => +new Date(a.effective_deadline) - +new Date(b.effective_deadline);
-  const handIns = live.filter((t) => t.type !== 'ppt' && t.status === 'published').sort(byDue);
+  const handIns = live.filter((t) => isPhysical(t.type) && t.status === 'published').sort(byDue);
   const ppts = live.filter((t) => t.type === 'ppt' && t.status === 'published').sort(byDue);
   const closed = live.filter((t) => t.status === 'closed');
   const missingOf = (t: any) => t.student_count - (t.collected ?? 0);
@@ -28,7 +29,7 @@ export function CollectList() {
   const next = handIns.find((t) => missingOf(t) > 0 || toCheckOf(t) > 0);
 
   const row = (t: any) => {
-    const physical = t.type !== 'ppt';
+    const physical = isPhysical(t.type);
     const d = shortDay(t.effective_deadline, now);
     const line = physical
       ? `${t.collected ?? 0} of ${t.student_count} handed in${toCheckOf(t) ? ` · ${toCheckOf(t)} to check` : ''}`

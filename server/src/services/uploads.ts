@@ -125,7 +125,7 @@ export async function recordUploadFailure(
 export async function handleUpload<T>(
   deps: { pool: Pool; storage: StorageDriver },
   req: FastifyRequest,
-  opts: { maxBytes: number; allowed: FileKind[]; purpose: 'question_paper' | 'reference' | 'submission'; taskId: string | null; userId: string },
+  opts: { maxBytes: number; allowed: FileKind[]; purpose: 'question_paper' | 'reference' | 'submission' | 'lab_evidence'; taskId: string | null; userId: string },
   persist: (stored: StoredFile) => Promise<T>,
 ): Promise<T> {
   let received: ReceivedFile | null = null;

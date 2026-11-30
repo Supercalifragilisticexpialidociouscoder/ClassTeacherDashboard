@@ -2,7 +2,7 @@ import type { Grants } from '../authz/grants.js';
 import { type Queryable, dbNow, many } from '../db/pool.js';
 import type { Column } from '../lib/csv.js';
 import { penaltyForLateSeconds } from '../lib/deadlines.js';
-import { physicalStatus, pptStatus } from '../lib/status.js';
+import { COMPLETED, LAB_COLS, LAB_JOIN, TASK_TYPES, isLateRow, lateSecondsOf, receivedAt, workStatus } from '../lib/status.js';
 
 export type ReportType =
   | 'missing-ppt' | 'uncollected-assignments' | 'uncollected-records' | 'late-submissions' | 'topic-allocations'
@@ -77,7 +77,7 @@ export async function workRows(q: Queryable, s: ReportScope, f: Filters, types: 
            sb.status AS submission_status, sb.last_submitted_at, sb.first_submitted_at, sb.is_late AS submission_late, sb.late_seconds AS submission_late_seconds,
            sb.current_version_no, sb.accepted_at,
            ce.status AS collection_status, ce.collected_at, ce.is_late AS collection_late, ce.late_seconds AS collection_late_seconds,
-           cu.full_name AS collected_by_name, ce.checked_at, ce.correction_reason,
+           cu.full_name AS collected_by_name, ce.checked_at, ce.correction_reason, ${LAB_COLS},
            m.id AS mark_id, m.status AS mark_status, m.raw_score, m.final_score, m.penalty_percent, m.is_proposed_zero, m.entered_at, m.reviewed_at, m.finalized_at
       FROM tasks t
       JOIN class_subjects cs ON cs.id = t.class_subject_id
@@ -92,6 +92,7 @@ export async function workRows(q: Queryable, s: ReportScope, f: Filters, types: 
       LEFT JOIN submissions sb ON sb.group_id = g.id
       LEFT JOIN collection_entries ce ON ce.task_id = t.id AND ce.enrollment_id = e.id
       LEFT JOIN users cu ON cu.id = ce.collected_by
+      ${LAB_JOIN('t.id', 'e.id')}
       LEFT JOIN marks m ON m.task_id = t.id AND m.enrollment_id = e.id
      WHERE t.status IN ('published', 'closed') AND t.type = ANY($1::task_type[])
        AND ($2::boolean OR t.class_subject_id = ANY($3::uuid[]) OR cs.class_id = ANY($4::uuid[])
@@ -108,8 +109,7 @@ function penaltyOrZero(r: any, status: string): string {
   if (status === 'missing' && r.missing_policy === 'propose_zero') {
     return r.mark_status === 'finalized' ? 'Zero (finalized)' : r.is_proposed_zero ? 'Zero proposed (pending review)' : 'Zero will be proposed';
   }
-  const late = r.type === 'ppt' ? r.submission_late_seconds : r.collection_late_seconds;
-  const p = penaltyForLateSeconds(r, Number(late ?? 0));
+  const p = penaltyForLateSeconds(r, lateSecondsOf(r));
   return p ? `${p}% late penalty` : '';
 }
 
@@ -140,7 +140,7 @@ export async function buildReport(q: Queryable, g: Grants, type: ReportType, f: 
   const now = await dbNow(q);
   let cols: Column<any>[] = [];
   let rows: any[] = [];
-  const statusOf = (r: any) => (r.type === 'ppt' ? pptStatus(r, r.submission_status, now) : physicalStatus(r, r.collection_status, now));
+  const statusOf = (r: any) => workStatus(r, now);
   const restrictStaff = (list: any[]) => list.filter((r) => staffSees(s, r));
 
   switch (type) {
@@ -169,11 +169,11 @@ export async function buildReport(q: Queryable, g: Grants, type: ReportType, f: 
       break;
     }
     case 'late-submissions': {
-      rows = restrictStaff(await workRows(q, s, f, ['ppt', 'assignment', 'record']))
-        .filter((r) => (r.type === 'ppt' ? r.submission_late : r.collection_late))
+      rows = restrictStaff(await workRows(q, s, f, TASK_TYPES))
+        .filter((r) => isLateRow(r))
         .map((r) => {
-          const lateSeconds = Number(r.type === 'ppt' ? r.submission_late_seconds : r.collection_late_seconds);
-          return { ...r, status: statusOf(r), submitted_at: r.type === 'ppt' ? r.last_submitted_at : r.collected_at, late_hours: Math.round(lateSeconds / 36) / 100, penalty_percent_applied: penaltyForLateSeconds(r, lateSeconds) };
+          const lateSeconds = lateSecondsOf(r);
+          return { ...r, status: statusOf(r), submitted_at: receivedAt(r), late_hours: Math.round(lateSeconds / 36) / 100, penalty_percent_applied: penaltyForLateSeconds(r, lateSeconds) };
         });
       cols = [...STUDENT_COLS,
         { key: 'type', label: 'Type', value: (r) => r.type },
@@ -215,8 +215,8 @@ export async function buildReport(q: Queryable, g: Grants, type: ReportType, f: 
       break;
     }
     case 'marks-pending-review': {
-      rows = restrictStaff(await workRows(q, s, f, ['ppt', 'assignment', 'record'])).map((r) => ({ ...r, status: statusOf(r) }))
-        .filter((r) => r.mark_status === 'draft' || (!r.mark_id && ['submitted', 'late', 'collected', 'verified'].includes(r.status)))
+      rows = restrictStaff(await workRows(q, s, f, TASK_TYPES)).map((r) => ({ ...r, status: statusOf(r) }))
+        .filter((r) => r.mark_status === 'draft' || (!r.mark_id && ['submitted', 'late', 'collected', 'verified', 'approved'].includes(r.status)))
         .map((r) => ({ ...r, grading_state: r.mark_status === 'draft' ? (r.is_proposed_zero ? 'Proposed zero (draft)' : 'Draft mark entered') : 'Awaiting grading' }));
       cols = [...STUDENT_COLS,
         { key: 'status', label: 'Work status', value: (r) => r.status },
@@ -226,7 +226,7 @@ export async function buildReport(q: Queryable, g: Grants, type: ReportType, f: 
       break;
     }
     case 'marks-awaiting-finalization': {
-      rows = restrictStaff(await workRows(q, s, f, ['ppt', 'assignment', 'record'])).filter((r) => r.mark_status === 'reviewed');
+      rows = restrictStaff(await workRows(q, s, f, TASK_TYPES)).filter((r) => r.mark_status === 'reviewed');
       cols = [...STUDENT_COLS,
         { key: 'raw_score', label: 'Score', value: (r) => r.raw_score },
         { key: 'penalty_percent', label: 'Penalty %', value: (r) => r.penalty_percent },
@@ -236,14 +236,14 @@ export async function buildReport(q: Queryable, g: Grants, type: ReportType, f: 
       break;
     }
     case 'completion-rates': {
-      const work = restrictStaff(await workRows(q, s, f, ['ppt', 'assignment', 'record']));
+      const work = restrictStaff(await workRows(q, s, f, TASK_TYPES));
       const byTask = new Map<string, any>();
       for (const r of work) {
         const status = statusOf(r);
         const t = byTask.get(r.task_id) ?? { task_id: r.task_id, class_label: r.class_label, subject_code: r.subject_code, task_title: r.task_title, type: r.type, effective_deadline: r.effective_deadline, total: 0, completed: 0, late: 0, outstanding: 0, missing: 0, finalized: 0 };
         t.total++;
-        if (['submitted', 'late', 'collected', 'verified'].includes(status)) t.completed++;
-        if (status === 'late' || (r.type !== 'ppt' && r.collection_late)) t.late++;
+        if (COMPLETED.includes(status)) t.completed++;
+        if (isLateRow(r)) t.late++;
         if (status === 'missing') t.missing++;
         else if (['pending', 'overdue', 'returned', 'correction_required', 'awaiting_allocation'].includes(status)) t.outstanding++;
         if (r.mark_status === 'finalized') t.finalized++;
@@ -266,8 +266,8 @@ export async function buildReport(q: Queryable, g: Grants, type: ReportType, f: 
     }
     case 'student-history': {
       if (!f.enrollmentId) { rows = []; } else {
-        rows = restrictStaff(await workRows(q, s, f, ['ppt', 'assignment', 'record'])).map((r) => ({
-          ...r, status: statusOf(r), submitted_at: r.type === 'ppt' ? r.last_submitted_at : r.collected_at,
+        rows = restrictStaff(await workRows(q, s, f, TASK_TYPES)).map((r) => ({
+          ...r, status: statusOf(r), submitted_at: receivedAt(r),
         }));
       }
       cols = [...STUDENT_COLS,

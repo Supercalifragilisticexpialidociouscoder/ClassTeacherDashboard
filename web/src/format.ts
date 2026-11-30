@@ -71,7 +71,10 @@ export const ROLE_LABEL: Record<string, string> = {
   student: 'Student', cr: 'Class representative', subject_teacher: 'Subject teacher', class_teacher: 'Class teacher', admin: 'Administrator',
 };
 
-export const TYPE_LABEL: Record<string, string> = { ppt: 'Presentation', assignment: 'Assignment', record: 'Record' };
+export const TYPE_LABEL: Record<string, string> = { ppt: 'Presentation', assignment: 'Assignment', record: 'Record', lab: 'Lab practical' };
+
+/** Assignments and records are handed in on paper and collected by the CR. */
+export const isPhysical = (type: string) => type === 'assignment' || type === 'record';
 
 type Tone = 'ok' | 'warn' | 'bad' | 'info' | '';
 
@@ -105,6 +108,7 @@ export const WORK: Record<string, { label: string; tone: Tone }> = {
   late: { label: 'Submitted late', tone: 'warn' },
   submitted_late: { label: 'Submitted late', tone: 'warn' },
   returned: { label: 'Needs changes', tone: 'warn' },
+  approved: { label: 'Approved', tone: 'ok' },
   collected: { label: 'Handed in', tone: 'ok' },
   verified: { label: 'Checked', tone: 'ok' },
   correction_required: { label: 'Needs changes', tone: 'warn' },
